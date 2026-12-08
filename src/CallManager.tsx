@@ -45,12 +45,106 @@ export function useVoiceCalls(userId: string) {
   const pendingIceRef = useRef<RTCIceCandidateInit[]>([])
   const processedSignalsRef = useRef<Set<string>>(new Set())
 
+  // Audio system
+  const audioContextRef = useRef<AudioContext | null>(null)
+  const ringIntervalRef = useRef<number | null>(null)
+  const ringTimeoutRef = useRef<number | null>(null)
+
+  const getAudioContext = useCallback(() => {
+    if (!audioContextRef.current) {
+      audioContextRef.current = new AudioContext()
+    }
+
+    return audioContextRef.current
+  }, [])
+
+  const unlockAudio = useCallback(async () => {
+    try {
+      const context = getAudioContext()
+
+      if (context.state === 'suspended') {
+        await context.resume()
+      }
+    } catch (err) {
+      console.warn('Audio unavailable:', err)
+    }
+  }, [getAudioContext])
+
+  const playTone = useCallback((
+    frequency: number,
+    duration = 0.18,
+    volume = 0.12
+  ) => {
+    try {
+      const context = getAudioContext()
+
+      if (context.state !== 'running') return
+
+      const oscillator = context.createOscillator()
+      const gain = context.createGain()
+
+      oscillator.type = 'sine'
+      oscillator.frequency.setValueAtTime(
+        frequency,
+        context.currentTime
+      )
+
+      gain.gain.setValueAtTime(0.001, context.currentTime)
+      gain.gain.exponentialRampToValueAtTime(
+        volume,
+        context.currentTime + 0.025
+      )
+      gain.gain.exponentialRampToValueAtTime(
+        0.001,
+        context.currentTime + duration
+      )
+
+      oscillator.connect(gain)
+      gain.connect(context.destination)
+
+      oscillator.start()
+      oscillator.stop(context.currentTime + duration + 0.03)
+    } catch (err) {
+      console.warn('Call sound error:', err)
+    }
+  }, [getAudioContext])
+
+  const stopRingtone = useCallback(() => {
+    if (ringIntervalRef.current !== null) {
+      window.clearInterval(ringIntervalRef.current)
+      ringIntervalRef.current = null
+    }
+
+    if (ringTimeoutRef.current !== null) {
+      window.clearTimeout(ringTimeoutRef.current)
+      ringTimeoutRef.current = null
+    }
+  }, [])
+
+  const startRingtone = useCallback(() => {
+    stopRingtone()
+
+    const ring = () => {
+      playTone(740, 0.28, 0.09)
+
+      ringTimeoutRef.current = window.setTimeout(() => {
+        playTone(587, 0.32, 0.09)
+      }, 350)
+    }
+
+    ring()
+    ringIntervalRef.current = window.setInterval(ring, 1900)
+  }, [playTone, stopRingtone])
+
   const setCurrentPhase = (value: CallPhase) => {
     phaseRef.current = value
     setPhase(value)
   }
 
+  // Reset call state
   const cleanup = useCallback(() => {
+    stopRingtone()
+
     peerRef.current?.close()
     peerRef.current = null
 
@@ -67,8 +161,9 @@ export function useVoiceCalls(userId: string) {
     setSpeaker(true)
     setSeconds(0)
     setCurrentPhase('idle')
-  }, [])
+  }, [stopRingtone])
 
+  // Send WebRTC signal
   const sendSignal = useCallback(async (
     currentCall: CallSession,
     type: Signal['signal_type'],
@@ -94,8 +189,10 @@ export function useVoiceCalls(userId: string) {
     }
   }, [userId])
 
+  // Process ICE candidates received before remote description
   const flushPendingIce = useCallback(async () => {
     const peer = peerRef.current
+
     if (!peer?.remoteDescription) return
 
     const pending = [...pendingIceRef.current]
@@ -110,8 +207,10 @@ export function useVoiceCalls(userId: string) {
     }
   }, [])
 
+  // Handle incoming WebRTC signals
   const handleSignal = useCallback(async (signal: Signal) => {
     if (processedSignalsRef.current.has(signal.id)) return
+
     processedSignalsRef.current.add(signal.id)
 
     const peer = peerRef.current
@@ -120,8 +219,11 @@ export function useVoiceCalls(userId: string) {
     try {
       if (signal.signal_type === 'answer') {
         await peer.setRemoteDescription(
-          new RTCSessionDescription(signal.payload as RTCSessionDescriptionInit)
+          new RTCSessionDescription(
+            signal.payload as RTCSessionDescriptionInit
+          )
         )
+
         await flushPendingIce()
         setCurrentPhase('connecting')
       }
@@ -141,8 +243,10 @@ export function useVoiceCalls(userId: string) {
     }
   }, [flushPendingIce])
 
+  // Attach remote audio
   useEffect(() => {
     if (!remoteAudioRef.current) return
+
     remoteAudioRef.current.srcObject = remoteStream
     remoteAudioRef.current.volume = speaker ? 1 : 0
 
@@ -153,6 +257,7 @@ export function useVoiceCalls(userId: string) {
     }
   }, [remoteStream, speaker])
 
+  // Subscribe to calls and signals
   useEffect(() => {
     if (!userId) return
 
@@ -177,6 +282,9 @@ export function useVoiceCalls(userId: string) {
               callRef.current = incoming
               setCall(incoming)
               setCurrentPhase('incoming')
+
+              void unlockAudio()
+              startRingtone()
             }
           }
 
@@ -187,12 +295,22 @@ export function useVoiceCalls(userId: string) {
             setCall(incoming)
 
             if (incoming.status === 'accepted') {
+              stopRingtone()
+              playTone(880, 0.22, 0.1)
               setCurrentPhase('connecting')
             }
 
             if (
               ['rejected', 'ended', 'missed'].includes(incoming.status)
             ) {
+              stopRingtone()
+
+              playTone(
+                incoming.status === 'rejected' ? 440 : 330,
+                0.3,
+                0.1
+              )
+
               cleanup()
             }
           }
@@ -225,23 +343,39 @@ export function useVoiceCalls(userId: string) {
       void supabase.removeChannel(signalsChannel)
       cleanup()
     }
-  }, [userId, handleSignal, cleanup])
+  }, [
+    userId,
+    handleSignal,
+    cleanup,
+    unlockAudio,
+    startRingtone,
+    stopRingtone,
+    playTone,
+  ])
 
+  // Call duration timer
   useEffect(() => {
     if (phase !== 'active' || !call?.answered_at) return
 
     const update = () => {
-      setSeconds(Math.max(
-        0,
-        Math.floor((Date.now() - new Date(call.answered_at!).getTime()) / 1000)
-      ))
+      setSeconds(
+        Math.max(
+          0,
+          Math.floor(
+            (Date.now() - new Date(call.answered_at!).getTime()) / 1000
+          )
+        )
+      )
     }
 
     update()
+
     const timer = window.setInterval(update, 1000)
+
     return () => window.clearInterval(timer)
   }, [phase, call?.answered_at])
 
+  // Create WebRTC connection
   const createPeer = useCallback((
     currentCall: CallSession,
     stream: MediaStream
@@ -289,8 +423,34 @@ export function useVoiceCalls(userId: string) {
     return peer
   }, [sendSignal])
 
+  // Finish or reject call
+  const finishCall = useCallback(async (
+    status: 'rejected' | 'ended'
+  ) => {
+    const currentCall = callRef.current
+
+    if (!currentCall) return
+
+    const { error: updateError } = await supabase
+      .from('call_sessions')
+      .update({ status })
+      .eq('id', currentCall.id)
+
+    if (updateError) {
+      setError('Не удалось завершить звонок: ' + updateError.message)
+      return
+    }
+
+    cleanup()
+  }, [cleanup])
+
+  // Start outgoing call
   const startCall = useCallback(async (chat: ChatTarget | null) => {
-    if (!chat || chat.type !== 'direct' || phaseRef.current !== 'idle') {
+    if (
+      !chat ||
+      chat.type !== 'direct' ||
+      phaseRef.current !== 'idle'
+    ) {
       setError('Звонки доступны только в личных диалогах')
       return
     }
@@ -302,9 +462,12 @@ export function useVoiceCalls(userId: string) {
       return
     }
 
-    setError('')
-
     try {
+      setError('')
+
+      await unlockAudio()
+      stopRingtone()
+
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: {
           echoCancellation: true,
@@ -330,16 +493,19 @@ export function useVoiceCalls(userId: string) {
       if (createError) throw createError
 
       const newCall = data as CallSession
+
       callRef.current = newCall
       setCall(newCall)
       setCurrentPhase('calling')
 
+      startRingtone()
+
       const peer = createPeer(newCall, stream)
       const offer = await peer.createOffer()
-      await peer.setLocalDescription(offer)
 
+      await peer.setLocalDescription(offer)
       await sendSignal(newCall, 'offer', offer)
-        } catch (err) {
+    } catch (err) {
       console.error('Start call error:', err)
 
       const details = err as {
@@ -361,14 +527,28 @@ export function useVoiceCalls(userId: string) {
       )
 
       cleanup()
-    }  }, [userId, createPeer, sendSignal, cleanup])
+    }
+  }, [
+    userId,
+    createPeer,
+    sendSignal,
+    cleanup,
+    unlockAudio,
+    stopRingtone,
+    startRingtone,
+  ])
 
+  // Accept incoming call
   const acceptCall = useCallback(async () => {
     const currentCall = callRef.current
+
     if (!currentCall || phaseRef.current !== 'incoming') return
 
     try {
       setError('')
+
+      await unlockAudio()
+      stopRingtone()
 
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: {
@@ -380,6 +560,7 @@ export function useVoiceCalls(userId: string) {
       })
 
       localStreamRef.current = stream
+
       const peer = createPeer(currentCall, stream)
 
       const { data, error: fetchError } = await supabase
@@ -396,7 +577,9 @@ export function useVoiceCalls(userId: string) {
       const offer = data as Signal
 
       await peer.setRemoteDescription(
-        new RTCSessionDescription(offer.payload as RTCSessionDescriptionInit)
+        new RTCSessionDescription(
+          offer.payload as RTCSessionDescriptionInit
+        )
       )
 
       const { data: iceRows } = await supabase
@@ -407,6 +590,7 @@ export function useVoiceCalls(userId: string) {
 
       for (const row of (iceRows ?? []) as Signal[]) {
         const candidate = row.payload as RTCIceCandidateInit
+
         try {
           await peer.addIceCandidate(new RTCIceCandidate(candidate))
         } catch (err) {
@@ -415,6 +599,7 @@ export function useVoiceCalls(userId: string) {
       }
 
       const answer = await peer.createAnswer()
+
       await peer.setLocalDescription(answer)
 
       const { error: updateError } = await supabase
@@ -428,46 +613,42 @@ export function useVoiceCalls(userId: string) {
       setCurrentPhase('connecting')
     } catch (err) {
       console.error('Accept call error:', err)
+
       setError(
         err instanceof Error
           ? err.message
           : 'Не удалось принять звонок'
       )
+
       await finishCall('rejected')
     }
-  }, [createPeer, sendSignal])
+  }, [
+    createPeer,
+    sendSignal,
+    finishCall,
+    unlockAudio,
+    stopRingtone,
+  ])
 
-  const finishCall = useCallback(async (
-    status: 'rejected' | 'ended'
-  ) => {
-    const currentCall = callRef.current
-    if (!currentCall) return
-
-    const { error: updateError } = await supabase
-      .from('call_sessions')
-      .update({ status })
-      .eq('id', currentCall.id)
-
-    if (updateError) {
-      setError('Не удалось завершить звонок: ' + updateError.message)
-      return
-    }
-
-    cleanup()
-  }, [cleanup])
-
+  // Mute and unmute microphone
   const toggleMute = () => {
     const stream = localStreamRef.current
+
     if (!stream) return
 
     const next = !muted
+
     stream.getAudioTracks().forEach(track => {
       track.enabled = !next
     })
+
     setMuted(next)
+    playTone(next ? 390 : 690, 0.1, 0.07)
   }
 
-  const toggleSpeaker = () => setSpeaker(value => !value)
+  const toggleSpeaker = () => {
+    setSpeaker(value => !value)
+  }
 
   return {
     call,
@@ -540,11 +721,18 @@ export function CallOverlay({
         <div className="void-call-actions">
           {phase === 'incoming' ? (
             <>
-              <button className="void-call-button decline" onClick={() => void rejectCall()}>
+              <button
+                className="void-call-button decline"
+                onClick={() => void rejectCall()}
+              >
                 ✕
                 <span>Отклонить</span>
               </button>
-              <button className="void-call-button accept" onClick={() => void acceptCall()}>
+
+              <button
+                className="void-call-button accept"
+                onClick={() => void acceptCall()}
+              >
                 ☎
                 <span>Принять</span>
               </button>
@@ -553,17 +741,28 @@ export function CallOverlay({
             <>
               {phase === 'active' && (
                 <>
-                  <button className={`void-call-button ${muted ? 'selected' : ''}`} onClick={toggleMute}>
+                  <button
+                    className={`void-call-button ${muted ? 'selected' : ''}`}
+                    onClick={toggleMute}
+                  >
                     {muted ? '🔇' : '🎙'}
                     <span>{muted ? 'Включить' : 'Микрофон'}</span>
                   </button>
-                  <button className={`void-call-button ${!speaker ? 'selected' : ''}`} onClick={toggleSpeaker}>
+
+                  <button
+                    className={`void-call-button ${!speaker ? 'selected' : ''}`}
+                    onClick={toggleSpeaker}
+                  >
                     {speaker ? '🔊' : '🔈'}
                     <span>Динамик</span>
                   </button>
                 </>
               )}
-              <button className="void-call-button decline" onClick={() => void endCall()}>
+
+              <button
+                className="void-call-button decline"
+                onClick={() => void endCall()}
+              >
                 ✕
                 <span>Завершить</span>
               </button>
