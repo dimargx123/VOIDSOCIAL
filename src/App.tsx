@@ -31,7 +31,46 @@ type Message = {
   created_at: string
 }
 
-type Tab = 'chats' | 'newchat' | 'settings'
+type ChatUserState = {
+  user_id: string
+  conversation_id: string
+  cleared_at: string | null
+  is_hidden: boolean
+  is_blocked: boolean
+}
+
+type ChannelRole = 'owner' | 'admin' | 'subscriber'
+
+type VoidChannel = {
+  id: string
+  owner_id: string
+  name: string
+  username: string | null
+  description: string
+  avatar_url: string | null
+  is_public: boolean
+  created_at: string
+  role: ChannelRole | null
+}
+
+type VoidChannelPost = {
+  id: string
+  channel_id: string
+  author_id: string
+  content: string
+  created_at: string
+  edited_at: string | null
+}
+
+type VoidChannelMember = {
+  channel_id: string
+  user_id: string
+  role: ChannelRole
+  username: string
+  avatar_url: string | null
+}
+
+type Tab = 'chats' | 'newchat' | 'channels' | 'settings'
 type SettingsSection =
   | 'main'
   | 'profile'
@@ -119,6 +158,25 @@ function App() {
   const [search, setSearch] = useState('')
   const [users, setUsers] = useState<Profile[]>([])
   const [myProfile, setMyProfile] = useState<Profile | null>(null)
+  const [chatStates, setChatStates] = useState<Record<string, ChatUserState>>({})
+  const [chatActionsOpen, setChatActionsOpen] = useState(false)
+
+  const [channels, setChannels] = useState<VoidChannel[]>([])
+  const [activeChannel, setActiveChannel] = useState<VoidChannel | null>(null)
+  const [channelPosts, setChannelPosts] = useState<VoidChannelPost[]>([])
+  const [channelMembers, setChannelMembers] = useState<VoidChannelMember[]>([])
+  const [showCreateChannel, setShowCreateChannel] = useState(false)
+  const [showChannelManagement, setShowChannelManagement] = useState(false)
+  const [channelName, setChannelName] = useState('')
+  const [channelUsername, setChannelUsername] = useState('')
+  const [channelDescription, setChannelDescription] = useState('')
+  const [channelIsPublic, setChannelIsPublic] = useState(true)
+  const [channelAvatarFile, setChannelAvatarFile] = useState<File | null>(null)
+  const [channelPostText, setChannelPostText] = useState('')
+  const [channelInviteUsername, setChannelInviteUsername] = useState('')
+  const [channelAdminUsername, setChannelAdminUsername] = useState('')
+  const [channelBusy, setChannelBusy] = useState(false)
+
   const [tab, setTab] = useState<Tab>('chats')
   const [settingsSection, setSettingsSection] = useState<SettingsSection>('main')
   const [notice, setNotice] = useState('')
@@ -175,9 +233,13 @@ function App() {
   const navigateTab = (nextTab: Tab) => {
     setTab(nextTab)
     setActiveChat(null)
+    setActiveChannel(null)
     setSearch('')
     setUsers([])
     setProfileOpen(false)
+    setChatActionsOpen(false)
+    setShowCreateChannel(false)
+    setShowChannelManagement(false)
     if (nextTab === 'settings') setSettingsSection('main')
   }
 
@@ -193,8 +255,24 @@ function App() {
     }
 
     const rows = (data ?? []) as any[]
+    const { data: stateRows, error: stateError } = await supabase
+      .from('void_chat_user_state')
+      .select('user_id, conversation_id, cleared_at, is_hidden, is_blocked')
+      .eq('user_id', id)
+
+    if (stateError) {
+      showNotice('Не удалось загрузить настройки диалогов: ' + stateError.message)
+      return
+    }
+
+    const stateMap = Object.fromEntries(
+      ((stateRows ?? []) as ChatUserState[]).map(item => [item.conversation_id, item])
+    ) as Record<string, ChatUserState>
+    setChatStates(stateMap)
+    const visibleRows = rows.filter(row => !stateMap[row.id]?.is_hidden)
+
     const otherIds = [...new Set(
-      rows.flatMap(row =>
+      visibleRows.flatMap(row =>
         (row.conversation_members ?? [])
           .map((member: { user_id: string }) => member.user_id)
           .filter((memberId: string) => memberId !== id)
@@ -210,7 +288,7 @@ function App() {
       profiles = (result.data ?? []) as Profile[]
     }
 
-    const conversationIds = rows.map(row => row.id)
+    const conversationIds = visibleRows.map(row => row.id)
     let latestByConversation = new Map<string, { content: string; created_at: string; message_type: string }>()
     if (conversationIds.length) {
       const latestResult = await supabase
@@ -231,10 +309,14 @@ function App() {
       }
     }
 
-    const mapped: Chat[] = rows.map(row => {
+    const mapped: Chat[] = visibleRows.map(row => {
       const members = (row.conversation_members ?? [])
         .map((member: { user_id: string }) => member.user_id)
-      const latest = latestByConversation.get(row.id)
+      const latestCandidate = latestByConversation.get(row.id)
+      const state = stateMap[row.id]
+      const latest = latestCandidate && (!state?.cleared_at || latestCandidate.created_at > state.cleared_at)
+        ? latestCandidate
+        : undefined
       const preview = latest
         ? latest.message_type === 'text'
           ? latest.content
@@ -261,12 +343,24 @@ function App() {
   }, [])
 
   const loadMessages = useCallback(async (chatId: string) => {
-    const { data, error } = await supabase
+    const { data: chatState } = await supabase
+      .from('void_chat_user_state')
+      .select('cleared_at')
+      .eq('user_id', userId)
+      .eq('conversation_id', chatId)
+      .maybeSingle()
+
+    let query = supabase
       .from('messages')
       .select('*')
       .eq('conversation_id', chatId)
       .is('deleted_at', null)
-      .order('created_at', { ascending: true })
+
+    if (chatState?.cleared_at) {
+      query = query.gt('created_at', chatState.cleared_at)
+    }
+
+    const { data, error } = await query.order('created_at', { ascending: true })
 
     if (error) {
       showNotice('Не удалось загрузить сообщения: ' + error.message)
@@ -276,7 +370,91 @@ function App() {
     setNewMessagesCount(0)
     setShowLatestButton(false)
     setMessages((data ?? []) as Message[])
+  }, [userId])
+
+  const loadChannels = useCallback(async (id: string) => {
+    const [channelResult, memberResult] = await Promise.all([
+      supabase
+        .from('void_channels')
+        .select('id, owner_id, name, username, description, avatar_url, is_public, created_at')
+        .order('created_at', { ascending: false }),
+      supabase
+        .from('void_channel_members')
+        .select('channel_id, role')
+        .eq('user_id', id),
+    ])
+
+    if (channelResult.error) {
+      showNotice('Не удалось загрузить каналы: ' + channelResult.error.message)
+      return
+    }
+    if (memberResult.error) {
+      showNotice('Не удалось загрузить подписки: ' + memberResult.error.message)
+      return
+    }
+
+    const roles = new Map<string, ChannelRole>(
+      (memberResult.data ?? []).map(item => [item.channel_id, item.role as ChannelRole] as const)
+    )
+
+    const mapped = (channelResult.data ?? []).map(item => ({
+      ...item,
+      role: item.owner_id === id ? 'owner' as ChannelRole : roles.get(item.id) ?? null,
+    })) as VoidChannel[]
+
+    setChannels(mapped)
   }, [])
+
+  const loadChannelPosts = useCallback(async (channelId: string) => {
+    const { data, error } = await supabase
+      .from('void_channel_posts')
+      .select('id, channel_id, author_id, content, created_at, edited_at')
+      .eq('channel_id', channelId)
+      .order('created_at', { ascending: true })
+
+    if (error) {
+      showNotice('Не удалось загрузить публикации: ' + error.message)
+      return
+    }
+
+    setChannelPosts((data ?? []) as VoidChannelPost[])
+  }, [])
+
+  async function loadChannelMembers(channelId: string) {
+    const { data, error } = await supabase
+      .from('void_channel_members')
+      .select('channel_id, user_id, role')
+      .eq('channel_id', channelId)
+      .order('joined_at', { ascending: true })
+
+    if (error) {
+      showNotice('Не удалось загрузить участников: ' + error.message)
+      return
+    }
+
+    const memberRows = data ?? []
+    const ids = memberRows.map(item => item.user_id)
+    let profiles: Profile[] = []
+
+    if (ids.length) {
+      const result = await supabase
+        .from('profiles')
+        .select('id, username, avatar_url, about')
+        .in('id', ids)
+      profiles = (result.data ?? []) as Profile[]
+    }
+
+    setChannelMembers(memberRows.map(item => {
+      const profile = profiles.find(person => person.id === item.user_id)
+      return {
+        channel_id: item.channel_id,
+        user_id: item.user_id,
+        role: item.role as ChannelRole,
+        username: profile?.username ?? 'VOID user',
+        avatar_url: profile?.avatar_url ?? null,
+      }
+    }))
+  }
 
   // Restore authentication session.
   useEffect(() => {
@@ -311,8 +489,37 @@ function App() {
 
   // Load conversations when the user signs in.
   useEffect(() => {
-    if (authenticated && userId) void loadChats(userId)
-  }, [authenticated, userId, loadChats])
+    if (authenticated && userId) {
+      void loadChats(userId)
+      void loadChannels(userId)
+    }
+  }, [authenticated, userId, loadChats, loadChannels])
+
+  // Keep the channel directory and the user's subscriptions in sync without reloads.
+  useEffect(() => {
+    if (!authenticated || !userId) return
+
+    const channelsRealtime = supabase
+      .channel('void-channel-directory-' + userId)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'void_channels' },
+        () => { void loadChannels(userId) }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'void_channel_members',
+          filter: 'user_id=eq.' + userId,
+        },
+        () => { void loadChannels(userId) }
+      )
+      .subscribe()
+
+    return () => { void supabase.removeChannel(channelsRealtime) }
+  }, [authenticated, userId, loadChannels])
 
   // Load own profile.
   useEffect(() => {
@@ -450,6 +657,36 @@ function App() {
     return () => { void supabase.removeChannel(channel) }
   }, [activeChat?.id, loadMessages, userId])
 
+  // Realtime channel publications.
+  useEffect(() => {
+    if (!activeChannel) {
+      setChannelPosts([])
+      setChannelMembers([])
+      return
+    }
+
+    void loadChannelPosts(activeChannel.id)
+    if (activeChannel.role === 'owner' || activeChannel.role === 'admin') {
+      void loadChannelMembers(activeChannel.id)
+    }
+
+    const channel = supabase
+      .channel('void-channel-posts-' + activeChannel.id)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'void_channel_posts',
+          filter: 'channel_id=eq.' + activeChannel.id,
+        },
+        () => { void loadChannelPosts(activeChannel.id) }
+      )
+      .subscribe()
+
+    return () => { void supabase.removeChannel(channel) }
+  }, [activeChannel?.id, activeChannel?.role, loadChannelPosts])
+
   // Keep the bottom in view only when the user is already near the latest messages.
   useEffect(() => {
     if (!nearBottomRef.current) return
@@ -514,6 +751,8 @@ function App() {
 
       if (existing) {
         setActiveChat(existing)
+        setActiveChannel(null)
+        setChatActionsOpen(false)
         setTab('chats')
         setSearch('')
         setUsers([])
@@ -536,8 +775,13 @@ function App() {
         otherUser: profile,
       }
 
+      if (chatStates[conversationId]?.is_hidden) {
+        await saveChatState(conversationId, { is_hidden: false })
+      }
       setChats(previous => [newChat, ...previous.filter(chat => chat.id !== conversationId)])
       setActiveChat(newChat)
+      setActiveChannel(null)
+      setChatActionsOpen(false)
       setTab('chats')
       setSearch('')
       setUsers([])
@@ -553,6 +797,10 @@ function App() {
     event.preventDefault()
     const content = message.trim()
     if (!content || !activeChat || busy) return
+    if (chatStates[activeChat.id]?.is_blocked) {
+      showNotice('Этот диалог заблокирован. Сначала разблокируй пользователя.')
+      return
+    }
 
     setBusy(true)
     nearBottomRef.current = true
@@ -577,6 +825,323 @@ function App() {
     } catch {
       showNotice('Не удалось скопировать')
     }
+  }
+
+  async function saveChatState(conversationId: string, patch: Partial<ChatUserState>) {
+    const existing = chatStates[conversationId]
+    const values = {
+      user_id: userId,
+      conversation_id: conversationId,
+      cleared_at: existing?.cleared_at ?? null,
+      is_hidden: existing?.is_hidden ?? false,
+      is_blocked: existing?.is_blocked ?? false,
+      ...patch,
+      updated_at: new Date().toISOString(),
+    }
+
+    const { data, error } = await supabase
+      .from('void_chat_user_state')
+      .upsert(values, { onConflict: 'user_id,conversation_id' })
+      .select('user_id, conversation_id, cleared_at, is_hidden, is_blocked')
+      .single()
+
+    if (error) {
+      showNotice('Не удалось сохранить действие: ' + error.message)
+      return false
+    }
+
+    setChatStates(previous => ({ ...previous, [conversationId]: data as ChatUserState }))
+    return true
+  }
+
+  async function clearChatHistory() {
+    if (!activeChat) return
+    if (!window.confirm('Очистить историю этого чата только у тебя? У собеседника сообщения останутся.')) return
+
+    const clearedAt = new Date().toISOString()
+    const success = await saveChatState(activeChat.id, { cleared_at: clearedAt })
+    if (!success) return
+
+    setMessages([])
+    setChats(previous => previous.map(chat => chat.id === activeChat.id
+      ? { ...chat, lastMessage: '' }
+      : chat
+    ))
+    setNewMessagesCount(0)
+    setShowLatestButton(false)
+    setChatActionsOpen(false)
+    showNotice('История очищена на этом аккаунте')
+  }
+
+  async function deleteChatForMe() {
+    if (!activeChat) return
+    if (!window.confirm('Удалить диалог из твоего списка? У собеседника он останется.')) return
+
+    const success = await saveChatState(activeChat.id, { is_hidden: true })
+    if (!success) return
+
+    setChats(previous => previous.filter(chat => chat.id !== activeChat.id))
+    setActiveChat(null)
+    setChatActionsOpen(false)
+    showNotice('Диалог удалён из твоего списка')
+  }
+
+  async function toggleBlockChat() {
+    if (!activeChat || activeChat.type !== 'direct') return
+    const blocked = Boolean(chatStates[activeChat.id]?.is_blocked)
+    const success = await saveChatState(activeChat.id, { is_blocked: !blocked })
+    if (!success) return
+    setChatActionsOpen(false)
+    showNotice(blocked ? 'Блокировка снята' : 'Диалог заблокирован')
+  }
+
+  function selectChannel(channel: VoidChannel) {
+    setActiveChat(null)
+    setActiveChannel(channel)
+    setShowCreateChannel(false)
+    setShowChannelManagement(false)
+    setTab('channels')
+  }
+
+  async function createChannel(event: React.FormEvent) {
+    event.preventDefault()
+    if (!channelName.trim() || channelBusy) return
+
+    const username = channelUsername.trim().replace(/^@/, '').toLowerCase()
+    if (username && !/^[a-z0-9_]{4,32}$/.test(username)) {
+      showNotice('Ссылка канала: 4–32 символа, латиница, цифры и _')
+      return
+    }
+
+    setChannelBusy(true)
+    try {
+      const { data, error } = await supabase
+        .from('void_channels')
+        .insert({
+          owner_id: userId,
+          name: channelName.trim(),
+          username: username || null,
+          description: channelDescription.trim(),
+          is_public: channelIsPublic,
+        })
+        .select('id, owner_id, name, username, description, avatar_url, is_public, created_at')
+        .single()
+
+      if (error) throw error
+
+      let avatarUrl: string | null = null
+      let avatarWarning = ''
+      if (channelAvatarFile) {
+        const extension = channelAvatarFile.name.split('.').pop()?.toLowerCase() || 'jpg'
+        const path = `${data.id}/avatar-${Date.now()}.${extension}`
+        const upload = await supabase.storage
+          .from('void-channel-avatars')
+          .upload(path, channelAvatarFile, { upsert: true, contentType: channelAvatarFile.type })
+
+        if (upload.error) {
+          avatarWarning = 'Канал создан, но аватар не загрузился: ' + upload.error.message
+        } else {
+          avatarUrl = supabase.storage.from('void-channel-avatars').getPublicUrl(path).data.publicUrl
+          const update = await supabase
+            .from('void_channels')
+            .update({ avatar_url: avatarUrl })
+            .eq('id', data.id)
+          if (update.error) avatarWarning = 'Канал создан, но аватар не обновился: ' + update.error.message
+        }
+      }
+
+      const created: VoidChannel = { ...data, avatar_url: avatarUrl, role: 'owner' }
+      setChannels(previous => [created, ...previous.filter(item => item.id !== created.id)])
+      setActiveChannel(created)
+      setChannelName('')
+      setChannelUsername('')
+      setChannelDescription('')
+      setChannelAvatarFile(null)
+      setChannelIsPublic(true)
+      setShowCreateChannel(false)
+      showNotice(avatarWarning || 'Канал создан')
+    } catch (error) {
+      console.error('Create channel error:', error)
+      showNotice(error instanceof Error ? error.message : 'Не удалось создать канал')
+    } finally {
+      setChannelBusy(false)
+    }
+  }
+
+  async function joinChannel(channel: VoidChannel) {
+    const { error } = await supabase
+      .from('void_channel_members')
+      .insert({ channel_id: channel.id, user_id: userId, role: 'subscriber' })
+
+    if (error && !error.message.toLowerCase().includes('duplicate')) {
+      showNotice('Не удалось подписаться: ' + error.message)
+      return
+    }
+
+    const joined = { ...channel, role: 'subscriber' as ChannelRole }
+    setChannels(previous => previous.map(item => item.id === channel.id ? joined : item))
+    setActiveChannel(joined)
+    showNotice('Ты подписался на канал')
+  }
+
+  async function sendChannelPost(event: React.FormEvent) {
+    event.preventDefault()
+    if (!activeChannel || !channelPostText.trim() || channelBusy) return
+    if (activeChannel.role !== 'owner' && activeChannel.role !== 'admin') {
+      showNotice('Публиковать могут только администраторы канала')
+      return
+    }
+
+    setChannelBusy(true)
+    const { error } = await supabase
+      .from('void_channel_posts')
+      .insert({ channel_id: activeChannel.id, author_id: userId, content: channelPostText.trim() })
+
+    if (error) showNotice('Не удалось опубликовать: ' + error.message)
+    else setChannelPostText('')
+    setChannelBusy(false)
+  }
+
+  async function inviteChannelMember(event: React.FormEvent) {
+    event.preventDefault()
+    if (!activeChannel || (activeChannel.role !== 'owner' && activeChannel.role !== 'admin') || !channelInviteUsername.trim()) return
+
+    const username = channelInviteUsername.trim().replace(/^@/, '')
+    const { data: profile, error: profileError } = await supabase
+      .from('profiles')
+      .select('id, username')
+      .ilike('username', username)
+      .maybeSingle()
+
+    if (profileError || !profile) {
+      showNotice('Пользователь не найден')
+      return
+    }
+    if (profile.id === userId) {
+      showNotice('Ты уже участник этого канала')
+      return
+    }
+
+    const { error } = await supabase
+      .from('void_channel_members')
+      .upsert({ channel_id: activeChannel.id, user_id: profile.id, role: 'subscriber' }, { onConflict: 'channel_id,user_id' })
+
+    if (error) {
+      showNotice('Не удалось добавить участника: ' + error.message)
+      return
+    }
+
+    setChannelInviteUsername('')
+    await loadChannelMembers(activeChannel.id)
+    showNotice(`@${profile.username} добавлен в канал`)
+  }
+
+  async function addChannelAdmin(event: React.FormEvent) {
+    event.preventDefault()
+    if (!activeChannel || activeChannel.role !== 'owner' || !channelAdminUsername.trim()) return
+
+    const username = channelAdminUsername.trim().replace(/^@/, '')
+    const { data: profile, error: profileError } = await supabase
+      .from('profiles')
+      .select('id, username')
+      .ilike('username', username)
+      .maybeSingle()
+
+    if (profileError || !profile) {
+      showNotice('Пользователь не найден')
+      return
+    }
+    if (profile.id === userId) {
+      showNotice('Ты уже владелец канала')
+      return
+    }
+
+    const { error } = await supabase
+      .from('void_channel_members')
+      .upsert({ channel_id: activeChannel.id, user_id: profile.id, role: 'admin' }, { onConflict: 'channel_id,user_id' })
+
+    if (error) {
+      showNotice('Не удалось назначить администратора: ' + error.message)
+      return
+    }
+
+    setChannelAdminUsername('')
+    await loadChannelMembers(activeChannel.id)
+    showNotice(`@${profile.username} назначен администратором`)
+  }
+
+  async function removeChannelMember(member: VoidChannelMember) {
+    if (!activeChannel || member.role === 'owner') return
+    if (activeChannel.role !== 'owner' && activeChannel.role !== 'admin') return
+    if (member.role === 'admin' && activeChannel.role !== 'owner') return
+    if (!window.confirm(`Удалить @${member.username} из канала?`)) return
+
+    const { error } = await supabase
+      .from('void_channel_members')
+      .delete()
+      .eq('channel_id', activeChannel.id)
+      .eq('user_id', member.user_id)
+
+    if (error) {
+      showNotice('Не удалось удалить участника: ' + error.message)
+      return
+    }
+
+    await loadChannelMembers(activeChannel.id)
+    showNotice('Участник удалён из канала')
+  }
+
+  async function leaveChannel() {
+    if (!activeChannel || activeChannel.role === 'owner') return
+    if (!window.confirm('Отписаться от этого канала?')) return
+
+    const { error } = await supabase
+      .from('void_channel_members')
+      .delete()
+      .eq('channel_id', activeChannel.id)
+      .eq('user_id', userId)
+
+    if (error) {
+      showNotice('Не удалось отписаться: ' + error.message)
+      return
+    }
+
+    setChannels(previous => previous.map(item => item.id === activeChannel.id ? { ...item, role: null } : item))
+    setActiveChannel(null)
+    setChannelPosts([])
+    showNotice('Ты отписался от канала')
+  }
+
+  async function deleteChannel() {
+    if (!activeChannel || activeChannel.role !== 'owner') return
+    if (!window.confirm(`Удалить канал «${activeChannel.name}» вместе с публикациями и подписчиками?`)) return
+
+    const storedFiles = await supabase.storage
+      .from('void-channel-avatars')
+      .list(activeChannel.id)
+
+    if (storedFiles.data?.length) {
+      await supabase.storage
+        .from('void-channel-avatars')
+        .remove(storedFiles.data.map(file => `${activeChannel.id}/${file.name}`))
+    }
+
+    const { error } = await supabase
+      .from('void_channels')
+      .delete()
+      .eq('id', activeChannel.id)
+
+    if (error) {
+      showNotice('Не удалось удалить канал: ' + error.message)
+      return
+    }
+
+    setChannels(previous => previous.filter(item => item.id !== activeChannel.id))
+    setActiveChannel(null)
+    setChannelPosts([])
+    setChannelMembers([])
+    setShowChannelManagement(false)
+    showNotice('Канал удалён')
   }
 
   function openChatProfile() {
@@ -626,7 +1191,7 @@ function App() {
   }
 
   return (
-    <div className={`telegram-app ${activeChat ? 'mobile-chat-open' : ''} ${compactMode ? 'compact-mode' : ''} ${!animations ? 'no-animations' : ''}`}>
+    <div className={`telegram-app ${(activeChat || (tab === 'channels' && (activeChannel || showCreateChannel))) ? 'mobile-chat-open' : ''} ${compactMode ? 'compact-mode' : ''} ${!animations ? 'no-animations' : ''}`}>
       <aside className="sidebar">
         <div className="top-bar">
           <div className="void-logo">VOID</div>
@@ -636,6 +1201,7 @@ function App() {
         <div className="side-tabs">
           <button className={tab === 'chats' ? 'tab-active' : ''} onClick={() => navigateTab('chats')}>Чаты</button>
           <button className={tab === 'newchat' ? 'tab-active' : ''} onClick={() => navigateTab('newchat')}>Новый чат</button>
+          <button className={tab === 'channels' ? 'tab-active' : ''} onClick={() => navigateTab('channels')}>Каналы</button>
           <button className={tab === 'settings' ? 'tab-active' : ''} onClick={() => navigateTab('settings')}>Настройки</button>
         </div>
 
@@ -645,11 +1211,14 @@ function App() {
         {tab === 'newchat' && (
           <input className="search" placeholder="Поиск по @username" value={search} onChange={event => void searchUsers(event.target.value)} />
         )}
+        {tab === 'channels' && (
+          <input className="search" placeholder="Поиск публичных каналов" value={search} onChange={event => setSearch(event.target.value)} />
+        )}
 
         {tab === 'chats' && (
           <div className="chat-list">
             {chats.filter(chat => chatName(chat).toLowerCase().includes(search.toLowerCase())).map(chat => (
-              <button className={`chat-item ${activeChat?.id === chat.id ? 'selected' : ''}`} key={chat.id} onClick={() => setActiveChat(chat)}>
+              <button className={`chat-item ${activeChat?.id === chat.id ? 'selected' : ''}`} key={chat.id} onClick={() => { setActiveChat(chat); setChatActionsOpen(false) }}>
                 <div className="avatar">{chatName(chat)[0]?.toUpperCase()}</div>
                 <div className="chat-info">
                   <div className="chat-title">{chatName(chat)}</div>
@@ -684,6 +1253,42 @@ function App() {
               </button>
             ))}
             {search.trim().length >= 2 && users.length === 0 && <div className="empty-sidebar">Пользователи не найдены или поиск ещё выполняется.</div>}
+          </div>
+        )}
+
+        {tab === 'channels' && (
+          <div className="chat-list channel-sidebar-list">
+            <button
+              type="button"
+              className="channel-create-shortcut"
+              onClick={() => { setActiveChannel(null); setShowCreateChannel(true) }}
+            >
+              <span>＋</span> Создать канал
+            </button>
+            {channels
+              .filter(channel =>
+                `${channel.name} ${channel.username ?? ''}`.toLowerCase().includes(search.toLowerCase())
+              )
+              .map(channel => (
+                <button
+                  className={`chat-item ${activeChannel?.id === channel.id ? 'selected' : ''}`}
+                  key={channel.id}
+                  onClick={() => selectChannel(channel)}
+                >
+                  <div className="avatar channel-list-avatar">
+                    {channel.avatar_url ? <img src={channel.avatar_url} alt="" /> : channel.name[0]?.toUpperCase() || 'V'}
+                  </div>
+                  <div className="chat-info">
+                    <div className="chat-title">{channel.name}</div>
+                    <div className="chat-preview">
+                      {channel.role === 'owner' ? 'Владелец' : channel.role === 'admin' ? 'Администратор' : channel.role === 'subscriber' ? 'Подписка' : 'Публичный канал'}
+                    </div>
+                  </div>
+                </button>
+              ))}
+            {channels.length === 0 && (
+              <div className="empty-sidebar">Пока нет каналов. Создай свой или найди публичный.</div>
+            )}
           </div>
         )}
 
@@ -738,9 +1343,20 @@ function App() {
                 </div>
               </button>
               <div className="header-buttons">
-                <button title="Аудиозвонок" disabled={activeChat.type !== 'direct' || !privacy.allowCalls} onClick={() => void voiceCalls.startCall(activeChat)}>☎</button>
+                <button title="Аудиозвонок" disabled={activeChat.type !== 'direct' || !privacy.allowCalls || Boolean(chatStates[activeChat.id]?.is_blocked)} onClick={() => void voiceCalls.startCall(activeChat)}>☎</button>
                 <button title="Информация" onClick={openChatProfile}>ⓘ</button>
+                <button title="Действия с чатом" onClick={() => setChatActionsOpen(value => !value)}>⋯</button>
               </div>
+              {chatActionsOpen && (
+                <div className="chat-actions-menu">
+                  <button onClick={openChatProfile}>Профиль пользователя</button>
+                  <button onClick={() => void clearChatHistory()}>Очистить историю у меня</button>
+                  {activeChat.type === 'direct' && (
+                    <button onClick={() => void toggleBlockChat()}>{chatStates[activeChat.id]?.is_blocked ? 'Разблокировать пользователя' : 'Заблокировать пользователя'}</button>
+                  )}
+                  <button className="danger-action" onClick={() => void deleteChatForMe()}>Удалить чат из моего списка</button>
+                </div>
+              )}
             </header>
 
             <section
@@ -748,7 +1364,13 @@ function App() {
               ref={messagesContainerRef}
               onScroll={handleMessagesScroll}
             >
-              {messages.length === 0 && <div className="empty-messages">Это начало вашей переписки.</div>}
+              {messages.length === 0 && (
+                <div className="void-empty-chat">
+                  <div className="void-empty-sticker">👋</div>
+                  <h2>Начни общение</h2>
+                  <p>Это начало вашей переписки. Напиши первое сообщение.</p>
+                </div>
+              )}
               {messages.map(item => (
                 <div key={item.id} className={`message ${item.sender_id === userId ? 'outgoing' : ''}`}>
                   <div>{item.content}</div>
@@ -766,11 +1388,148 @@ function App() {
             </section>
 
             {notice && <div className="notice" onClick={() => setNotice('')}>{notice} ×</div>}
-            <form className="message-composer" onSubmit={sendMessage}>
-              <input className="message-input" placeholder="Написать сообщение..." value={message} onChange={event => setMessage(event.target.value)} />
-              <button className="send-button" type="submit" disabled={busy || !message.trim()}>↑</button>
-            </form>
+            {chatStates[activeChat.id]?.is_blocked ? (
+              <div className="blocked-chat-banner">
+                <span>Этот диалог заблокирован на твоём аккаунте.</span>
+                <button onClick={() => void toggleBlockChat()}>Разблокировать</button>
+              </div>
+            ) : (
+              <form className="message-composer" onSubmit={sendMessage}>
+                <input className="message-input" placeholder="Написать сообщение..." value={message} onChange={event => setMessage(event.target.value)} />
+                <button className="send-button" type="submit" disabled={busy || !message.trim()}>↑</button>
+              </form>
+            )}
           </>
+        ) : tab === 'channels' ? (
+          <section className="channel-workspace">
+            {showCreateChannel ? (
+              <form className="channel-create-form" onSubmit={createChannel}>
+                <button type="button" className="channel-back-button" onClick={() => setShowCreateChannel(false)}>← Назад</button>
+                <div className="settings-eyebrow">VOID BROADCAST</div>
+                <h1>Создать канал</h1>
+                <p>Публикуй новости и контент для подписчиков.</p>
+
+                <label className="channel-form-label">Название канала</label>
+                <input className="channel-form-input" value={channelName} onChange={event => setChannelName(event.target.value)} placeholder="Например, VOID NEWS" maxLength={80} required />
+
+                <label className="channel-form-label">Публичная ссылка (необязательно)</label>
+                <div className="channel-username-input"><span>@</span><input value={channelUsername} onChange={event => setChannelUsername(event.target.value)} placeholder="void_news" maxLength={32} /></div>
+
+                <label className="channel-form-label">Описание</label>
+                <textarea className="channel-form-input channel-description-input" value={channelDescription} onChange={event => setChannelDescription(event.target.value)} placeholder="О чём этот канал?" maxLength={500} />
+
+                <label className="channel-form-label">Аватар канала</label>
+                <input className="channel-file-input" type="file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={event => setChannelAvatarFile(event.target.files?.[0] ?? null)} />
+                {channelAvatarFile && <div className="channel-file-name">Выбрано: {channelAvatarFile.name}</div>}
+
+                <label className="channel-public-option">
+                  <input type="checkbox" checked={channelIsPublic} onChange={event => setChannelIsPublic(event.target.checked)} />
+                  <span><strong>Публичный канал</strong><small>Любой пользователь VOID сможет найти и читать канал</small></span>
+                </label>
+
+                <button className="channel-primary-button" type="submit" disabled={channelBusy || !channelName.trim()}>
+                  {channelBusy ? 'Создаём...' : 'Создать канал'}
+                </button>
+              </form>
+            ) : activeChannel ? (
+              <>
+                <header className="channel-header">
+                  <button type="button" className="channel-back-button" onClick={() => setActiveChannel(null)}>← Каналы</button>
+                  <div className="channel-header-main">
+                    <div className="channel-header-avatar">
+                      {activeChannel.avatar_url ? <img src={activeChannel.avatar_url} alt="Аватар канала" /> : activeChannel.name[0]?.toUpperCase() || 'V'}
+                    </div>
+                    <div className="channel-header-info">
+                      <h1>{activeChannel.name}</h1>
+                      <p>{activeChannel.username ? '@' + activeChannel.username : activeChannel.is_public ? 'Публичный канал' : 'Приватный канал'} · {activeChannel.role ? activeChannel.role === 'owner' ? 'Владелец' : activeChannel.role === 'admin' ? 'Администратор' : 'Подписчик' : 'Не подписан'}</p>
+                    </div>
+                  </div>
+                  {(activeChannel.role === 'owner' || activeChannel.role === 'admin') && (
+                    <button className="channel-manage-button" onClick={() => setShowChannelManagement(value => !value)}>
+                      {showChannelManagement ? 'Закрыть управление' : 'Управление'}
+                    </button>
+                  )}
+                </header>
+
+                <div className="channel-description-bar">{activeChannel.description || 'Описание канала не добавлено.'}</div>
+
+                {showChannelManagement && (activeChannel.role === 'owner' || activeChannel.role === 'admin') && (
+                  <div className="channel-management-panel">
+                    <h3>Управление каналом</h3>
+                    {activeChannel.role === 'owner' && (
+                      <button type="button" className="channel-delete-button" onClick={() => void deleteChannel()}>Удалить канал</button>
+                    )}
+                    <form className="channel-admin-form" onSubmit={inviteChannelMember}>
+                      <input value={channelInviteUsername} onChange={event => setChannelInviteUsername(event.target.value)} placeholder="Добавить подписчика по username" />
+                      <button type="submit">Добавить участника</button>
+                    </form>
+                    {activeChannel.role === 'owner' && (
+                      <form className="channel-admin-form" onSubmit={addChannelAdmin}>
+                        <input value={channelAdminUsername} onChange={event => setChannelAdminUsername(event.target.value)} placeholder="Username нового администратора" />
+                        <button type="submit">Добавить администратора</button>
+                      </form>
+                    )}
+                    <div className="channel-member-list">
+                      {channelMembers.map(member => (
+                        <div className="channel-member-row" key={member.user_id}>
+                          <div className="channel-member-avatar">{member.avatar_url ? <img src={member.avatar_url} alt="" /> : member.username[0]?.toUpperCase()}</div>
+                          <div className="channel-member-name"><strong>@{member.username}</strong><small>{member.role === 'owner' ? 'Владелец' : member.role === 'admin' ? 'Администратор' : 'Подписчик'}</small></div>
+                          {member.role !== 'owner' && (
+                            (activeChannel.role === 'owner' || (activeChannel.role === 'admin' && member.role === 'subscriber')) && (
+                              <button onClick={() => void removeChannelMember(member)}>
+                                {member.role === 'admin' ? 'Снять права' : 'Удалить'}
+                              </button>
+                            )
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="channel-post-list">
+                  {channelPosts.length === 0 ? (
+                    <div className="channel-empty-state"><div>✦</div><h2>Канал только начинается</h2><p>Здесь появятся публикации и обновления.</p></div>
+                  ) : channelPosts.map(post => (
+                    <article className="channel-post-card" key={post.id}>
+                      <div className="channel-post-meta">VOID CHANNEL · {new Date(post.created_at).toLocaleString('ru-RU')}</div>
+                      <div className="channel-post-content">{post.content}</div>
+                    </article>
+                  ))}
+                </div>
+
+                {!activeChannel.role ? (
+                  <div className="channel-bottom-actions">
+                    <button className="channel-primary-button" onClick={() => void joinChannel(activeChannel)}>Подписаться на канал</button>
+                  </div>
+                ) : activeChannel.role === 'owner' || activeChannel.role === 'admin' ? (
+                  <form className="channel-publish-form" onSubmit={sendChannelPost}>
+                    <textarea value={channelPostText} onChange={event => setChannelPostText(event.target.value)} placeholder="Написать публикацию..." maxLength={10000} />
+                    <button type="submit" disabled={channelBusy || !channelPostText.trim()}>Опубликовать</button>
+                  </form>
+                ) : (
+                  <div className="channel-bottom-actions"><button className="channel-leave-button" onClick={() => void leaveChannel()}>Отписаться</button></div>
+                )}
+              </>
+            ) : (
+              <div className="channel-discovery">
+                <div className="welcome-logo">VOID</div>
+                <h1>Каналы VOID</h1>
+                <p>Публичные каналы, новости и сообщества.</p>
+                <button className="channel-primary-button" onClick={() => setShowCreateChannel(true)}>＋ Создать канал</button>
+                <div className="channel-discovery-grid">
+                  {channels.filter(channel => `${channel.name} ${channel.username ?? ''}`.toLowerCase().includes(search.toLowerCase())).map(channel => (
+                    <button className="channel-discovery-card" key={channel.id} onClick={() => selectChannel(channel)}>
+                      <div className="channel-header-avatar">{channel.avatar_url ? <img src={channel.avatar_url} alt="" /> : channel.name[0]?.toUpperCase()}</div>
+                      <strong>{channel.name}</strong>
+                      <small>{channel.username ? '@' + channel.username : 'Канал VOID'}</small>
+                      <span>{channel.role ? channel.role === 'owner' ? 'Владелец' : channel.role === 'admin' ? 'Администратор' : 'Подписан' : 'Открытый канал'}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </section>
         ) : tab === 'settings' ? (
           <section className="settings-workspace">
             <div className="settings-workspace-header">
