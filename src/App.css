@@ -1376,3 +1376,92 @@ input:focus-visible {
     flex: 0 0 auto;
   }
 }
+/* VOID CALL INTERFACE */
+.void-call-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 100000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(5, 5, 12, 0.88);
+  backdrop-filter: blur(18px);
+}
+
+.void-call-card {
+  width: min(390px, calc(100% - 32px));
+  padding: 32px 24px;
+  border: 1px solid rgba(145, 90, 255, 0.3);
+  border-radius: 28px;
+  background: #11101c;
+  color: white;
+  text-align: center;
+  box-shadow: 0 0 60px rgba(110, 50, 255, 0.16);
+}
+
+.void-call-brand {
+  color: #a78bfa;
+  font-size: 12px;
+  letter-spacing: 5px;
+  margin-bottom: 30px;
+}
+
+.void-call-avatar {
+  width: 100px;
+  height: 100px;
+  margin: 0 auto 20px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #7144d8, #242044);
+  font-size: 38px;
+  box-shadow: 0 0 35px rgba(130, 80, 255, 0.3);
+}
+
+.void-call-status {
+  margin: 14px 0 30px;
+  color: #aaa4bd;
+}
+
+.void-call-actions {
+  display: flex;
+  justify-content: center;
+  gap: 18px;
+}
+
+.void-call-button {
+  min-width: 76px;
+  min-height: 76px;
+  border: 0;
+  border-radius: 22px;
+  background: #282538;
+  color: white;
+  cursor: pointer;
+  font-size: 24px;
+}
+
+.void-call-button span {
+  display: block;
+  margin-top: 6px;
+  font-size: 11px;
+}
+
+.void-call-button.accept {
+  background: #20a66a;
+}
+
+.void-call-button.decline {
+  background: #d94358;
+}
+
+.void-call-button.selected {
+  background: #6245ad;
+}
+
+.void-call-error {
+  margin-bottom: 15px;
+  color: #ff8291;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}

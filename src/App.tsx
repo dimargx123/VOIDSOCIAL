@@ -1,6 +1,7 @@
-﻿import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { supabase } from './lib/supabase'
 import Auth from './Auth'
+import { useVoiceCalls, CallOverlay } from './CallManager'
 import './App.css'
 
 type Profile = {
@@ -71,6 +72,7 @@ function App() {
   const [tab, setTab] = useState<'chats' | 'contacts' | 'settings'>('chats')
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
+  const voiceCalls = useVoiceCalls(userId)
 
   const showNotice = (text: string) => {
     setNotice(text)
@@ -453,7 +455,13 @@ async function sendMessage(event: React.FormEvent) {
                 </div>
               </div>
               <div className="header-buttons">
-                <button title="Аудиозвонок" onClick={() => showNotice('Звонки подключим следующим этапом')}>☎</button>
+                <button
+  title="Аудиозвонок"
+  disabled={activeChat.type !== 'direct'}
+  onClick={() => void voiceCalls.startCall(activeChat)}
+>
+  ☎
+</button>
                 <button title="Информация" onClick={() => showNotice('Информация о диалоге')}>ⓘ</button>
               </div>
             </header>
@@ -496,6 +504,11 @@ async function sendMessage(event: React.FormEvent) {
           </div>
         )}
       </main>
+      <CallOverlay
+        {...voiceCalls}
+        userId={userId}
+        peerName={activeChat?.otherUser?.username ?? 'Пользователь VOID'}
+      />
     </div>
   )
 }
