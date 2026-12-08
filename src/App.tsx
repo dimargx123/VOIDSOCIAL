@@ -1,14 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { supabase } from './lib/supabase'
 import Auth from './Auth'
+import ProfileEditor from './ProfileEditor'
 import { useVoiceCalls, CallOverlay } from './CallManager'
 import './App.css'
 
 type Profile = {
   id: string
   username: string
+  first_name?: string | null
+  last_name?: string | null
   avatar_url: string | null
   about: string
+  profile_emoji?: string | null
+  profile_theme?: string | null
+  profile_background_url?: string | null
+  profile_accent?: string | null
 }
 
 type Chat = {
@@ -317,7 +324,7 @@ function App() {
     if (otherIds.length) {
       const result = await supabase
         .from('profiles')
-        .select('id, username, avatar_url, about')
+        .select('id, username, first_name, last_name, avatar_url, about, profile_emoji, profile_theme, profile_background_url, profile_accent')
         .in('id', otherIds)
       profiles = (result.data ?? []) as Profile[]
     }
@@ -485,7 +492,7 @@ function App() {
     if (ids.length) {
       const result = await supabase
         .from('profiles')
-        .select('id, username, avatar_url, about')
+        .select('id, username, first_name, last_name, avatar_url, about, profile_emoji, profile_theme, profile_background_url, profile_accent')
         .in('id', ids)
       profiles = (result.data ?? []) as Profile[]
     }
@@ -575,7 +582,7 @@ function App() {
     async function loadProfile() {
       const { data, error } = await supabase
         .from('profiles')
-        .select('id, username, avatar_url, about')
+        .select('id, username, first_name, last_name, avatar_url, about, profile_emoji, profile_theme, profile_background_url, profile_accent')
         .eq('id', userId)
         .maybeSingle()
 
@@ -944,7 +951,7 @@ function App() {
 
     const { data, error } = await supabase
       .from('profiles')
-      .select('id, username, avatar_url, about')
+      .select('id, username, first_name, last_name, avatar_url, about, profile_emoji, profile_theme, profile_background_url, profile_accent')
       .ilike('username', username + '%')
       .neq('id', userId)
       .limit(20)
@@ -1923,14 +1930,18 @@ function App() {
             )}
 
             {settingsSection === 'profile' && (
-              <div className="settings-card">
-                <div className="profile-large-avatar">
-                  {myProfile?.avatar_url ? <img src={myProfile.avatar_url} alt="Аватар" /> : myProfile?.username?.[0]?.toUpperCase() || 'V'}
+              <div className="settings-card void-profile-settings-card">
+                <ProfileEditor
+                  userId={userId}
+                  profile={myProfile}
+                  onSaved={setMyProfile}
+                  onNotice={showNotice}
+                />
+                <div className="profile-detail">
+                  <span>VOID ID</span>
+                  <strong>{userId}</strong>
+                  <button className="small-action" type="button" onClick={() => void copyText(userId)}>Копировать ID</button>
                 </div>
-                <div className="profile-detail"><span>USERNAME</span><strong>{myProfile?.username ? '@' + myProfile.username : 'Не задан'}</strong></div>
-                <div className="profile-detail"><span>VOID ID</span><strong>{userId}</strong><button className="small-action" onClick={() => void copyText(userId)}>Копировать ID</button></div>
-                <div className="profile-detail"><span>О СЕБЕ</span><strong>{myProfile?.about || 'Описание не добавлено'}</strong></div>
-                <div className="settings-info">Редактирование имени, описания и аватара подключим отдельным этапом после проверки схемы профиля.</div>
               </div>
             )}
 
@@ -2015,18 +2026,41 @@ function App() {
 
       {profileOpen && profileToShow && (
         <div className="void-profile-overlay" onClick={() => setProfileOpen(false)}>
-          <section className="void-profile-card" onClick={event => event.stopPropagation()}>
+          <section className="void-profile-card void-profile-card-custom" onClick={event => event.stopPropagation()}>
             <button className="void-profile-close" onClick={() => setProfileOpen(false)} aria-label="Закрыть">×</button>
-            <div className="void-profile-avatar">
-              {profileToShow.avatar_url ? <img src={profileToShow.avatar_url} alt="Аватар пользователя" /> : profileToShow.username[0]?.toUpperCase() || 'V'}
+            <div
+              className="void-profile-hero"
+              style={{
+                backgroundImage: profileToShow.profile_background_url
+                  ? `linear-gradient(180deg, rgba(20,15,35,.05), rgba(20,15,35,.78)), url("${profileToShow.profile_background_url}")`
+                  : ({
+                      violet: 'linear-gradient(135deg, #332064 0%, #753bd1 48%, #e08bcb 100%)',
+                      ocean: 'linear-gradient(135deg, #123b62 0%, #1679a4 52%, #70d7cf 100%)',
+                      sunset: 'linear-gradient(135deg, #64264f 0%, #ca5b65 52%, #ffb36b 100%)',
+                      emerald: 'linear-gradient(135deg, #174b42 0%, #18846e 52%, #8ad9a5 100%)',
+                      rose: 'linear-gradient(135deg, #522747 0%, #a34a82 52%, #f6a4b8 100%)',
+                      graphite: 'linear-gradient(135deg, #292b39 0%, #555b70 52%, #a3a6b8 100%)',
+                    } as Record<string, string>)[profileToShow.profile_theme ?? 'violet'] ?? 'linear-gradient(135deg, #332064, #753bd1, #e08bcb)',
+              }}
+            >
+              <div className="void-profile-avatar">
+                {profileToShow.avatar_url ? <img src={profileToShow.avatar_url} alt="Аватар пользователя" /> : profileToShow.username[0]?.toUpperCase() || 'V'}
+              </div>
+              <div className="void-profile-name-row">
+                <div className="void-profile-name">
+                  {[profileToShow.first_name, profileToShow.last_name].filter(Boolean).join(' ') || '@' + profileToShow.username}
+                </div>
+                {profileToShow.profile_emoji && <img className="void-profile-name-emoji" src={profileToShow.profile_emoji} alt="Эмодзи профиля" />}
+              </div>
+              <div className="void-profile-username">@{profileToShow.username}</div>
+              <div className="void-profile-status">{presenceByUser[profileToShow.id]?.show_online ? '● В сети' : 'Пользователь VOID'}</div>
             </div>
-            <div className="void-profile-name">@{profileToShow.username}</div>
-            <div className="void-profile-status">{presenceByUser[profileToShow.id]?.show_online ? '● В сети' : 'Пользователь VOID'}</div>
-            <div className="void-profile-divider" />
-            <div className="void-profile-field"><span>О СЕБЕ</span><strong>{profileToShow.about || 'Пользователь пока ничего не рассказал о себе.'}</strong></div>
-            <div className="void-profile-field"><span>VOID ID</span><strong>{profileToShow.id}</strong></div>
-            <button className="void-profile-action" onClick={() => void copyText(profileToShow.id)}>Копировать VOID ID</button>
-            <button className="void-profile-action secondary" onClick={() => setProfileOpen(false)}>Вернуться в чат</button>
+            <div className="void-profile-details">
+              <div className="void-profile-field"><span>О СЕБЕ</span><strong>{profileToShow.about || 'Пользователь пока ничего не рассказал о себе.'}</strong></div>
+              <div className="void-profile-field"><span>VOID ID</span><strong>{profileToShow.id}</strong></div>
+              <button className="void-profile-action" onClick={() => void copyText(profileToShow.id)}>Копировать VOID ID</button>
+              <button className="void-profile-action secondary" onClick={() => setProfileOpen(false)}>Вернуться в чат</button>
+            </div>
           </section>
         </div>
       )}

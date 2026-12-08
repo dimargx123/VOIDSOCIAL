@@ -1,0 +1,121 @@
+.void-emoji-picker {
+  width: 100%;
+  padding: 14px;
+  margin: 12px 0;
+  color: #242333;
+  background: #fff;
+  border: 1px solid rgba(30, 25, 55, .1);
+  border-radius: 18px;
+  box-shadow: 0 12px 35px rgba(20, 15, 45, .12);
+}
+
+.void-emoji-picker-head,
+.void-emoji-tabs {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.void-emoji-picker-head {
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+
+.void-emoji-picker-head strong {
+  color: #39334e;
+  font-size: 11px;
+  letter-spacing: 1.7px;
+}
+
+.void-emoji-picker-head button {
+  width: 30px;
+  height: 30px;
+  color: #726d80;
+  font-size: 21px;
+  background: #f2f0f7;
+  border: 0;
+  border-radius: 10px;
+}
+
+.void-emoji-search {
+  width: 100%;
+  height: 40px;
+  padding: 0 12px;
+  color: #272438;
+  background: #f5f3f9;
+  border: 1px solid #e8e4f0;
+  border-radius: 11px;
+  outline: none;
+}
+
+.void-emoji-search:focus { border-color: #9c7bea; }
+
+.void-emoji-tabs {
+  padding: 10px 0;
+  overflow-x: auto;
+}
+
+.void-emoji-tabs button {
+  flex: 0 0 auto;
+  padding: 7px 10px;
+  color: #696477;
+  font-size: 10px;
+  background: #f4f2f8;
+  border: 0;
+  border-radius: 9px;
+}
+
+.void-emoji-tabs button.active {
+  color: #fff;
+  background: #7855c9;
+}
+
+.void-emoji-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(52px, 1fr));
+  gap: 7px;
+  max-height: 250px;
+  padding: 2px 2px 8px;
+  overflow-y: auto;
+}
+
+.void-emoji-item {
+  display: grid;
+  aspect-ratio: 1;
+  min-width: 0;
+  place-items: center;
+  padding: 5px;
+  background: #f7f5fa;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  transition: .15s ease;
+}
+
+.void-emoji-item:hover,
+.void-emoji-item.selected {
+  background: #eee8fb;
+  border-color: #9876dc;
+  transform: translateY(-1px);
+}
+
+.void-emoji-item img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.void-emoji-message {
+  padding: 25px 10px;
+  color: #777184;
+  font-size: 12px;
+  text-align: center;
+}
+
+.void-emoji-message.error { color: #c34f65; }
+
+.void-emoji-picker-foot {
+  padding-top: 8px;
+  color: #9b96a7;
+  font-size: 10px;
+  text-align: right;
+}
