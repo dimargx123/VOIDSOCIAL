@@ -841,3 +841,434 @@ input:focus-visible {
     padding: 15px;
   }
 }
+
+/* ==========================================
+   VOID MOBILE REDESIGN
+   ========================================== */
+
+@media (max-width: 700px) {
+  html, body, #root {
+    width: 100%;
+    height: 100%;
+    min-height: 100%;
+    overflow: hidden;
+  }
+
+  .telegram-app {
+    position: relative;
+    display: flex;
+    width: 100%;
+    height: 100vh;
+    height: 100dvh;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  /* Главный экран со списком */
+
+  .sidebar {
+    display: flex;
+    position: relative;
+    flex: 1 1 auto;
+    flex-direction: column;
+    width: 100%;
+    min-width: 0;
+    height: 100%;
+    padding-top: env(safe-area-inset-top, 0px);
+    border-right: 0;
+    overflow: hidden;
+  }
+
+  .top-bar {
+    order: 1;
+    flex: 0 0 62px;
+    min-height: 62px;
+    justify-content: space-between;
+    padding: 0 20px;
+  }
+
+  .void-logo {
+    font-size: 24px;
+    letter-spacing: 5px;
+  }
+
+  .online-status {
+    font-size: 9px;
+  }
+
+  /* Поиск сразу под логотипом */
+
+  .sidebar > .search {
+    order: 2;
+    display: block;
+    flex: 0 0 46px;
+    width: calc(100% - 32px);
+    height: 46px;
+    margin: 12px 16px 10px;
+    padding: 0 16px;
+    border-radius: 14px;
+  }
+
+  /* Список чатов */
+
+  .sidebar > .chat-list,
+  .sidebar > .settings-panel {
+    order: 3;
+    flex: 1 1 auto;
+    width: 100%;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .chat-list {
+    padding: 8px 12px 16px;
+  }
+
+  .chat-item {
+    min-height: 76px;
+    justify-content: flex-start;
+    gap: 13px;
+    padding: 10px 12px;
+    margin-bottom: 5px;
+    border-radius: 15px;
+  }
+
+  .avatar {
+    flex-basis: 48px;
+    width: 48px;
+    height: 48px;
+  }
+
+  .chat-info {
+    display: block;
+    min-width: 0;
+  }
+
+  .chat-title {
+    font-size: 15px;
+  }
+
+  .chat-preview {
+    font-size: 12px;
+  }
+
+  /* Нижняя навигация */
+
+  .side-tabs {
+    order: 4;
+    flex: 0 0 auto;
+    display: flex;
+    flex-direction: row;
+    gap: 4px;
+    justify-content: space-around;
+    margin-top: auto;
+    padding: 9px 10px calc(9px + env(safe-area-inset-bottom, 0px));
+    background: rgba(17, 15, 29, 0.97);
+    border-top: 1px solid rgba(173, 135, 255, 0.15);
+    backdrop-filter: blur(20px);
+  }
+
+  .side-tabs button {
+    flex: 1;
+    min-height: 48px;
+    padding: 7px 3px;
+    font-size: 11px;
+    border-radius: 12px;
+  }
+
+  .sidebar-bottom {
+    display: none;
+  }
+
+  .settings-panel {
+    padding: 30px 22px;
+  }
+
+  .settings-muted {
+    display: block;
+    overflow-wrap: anywhere;
+  }
+
+  /* Переписка скрыта, пока чат не выбран */
+
+  .chat-window {
+    display: none;
+  }
+
+  .telegram-app.mobile-chat-open .sidebar {
+    display: none;
+  }
+
+  .telegram-app.mobile-chat-open .chat-window {
+    position: absolute;
+    inset: 0;
+    z-index: 20;
+    display: flex;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
+  .chat-header {
+    flex: 0 0 66px;
+    min-height: 66px;
+    gap: 10px;
+    padding: 0 12px;
+  }
+
+  .mobile-back-button {
+    display: flex;
+    flex: 0 0 38px;
+    align-items: center;
+    justify-content: center;
+    width: 38px;
+    height: 42px;
+    padding: 0;
+    color: #c4a8ff;
+    font-size: 34px;
+    line-height: 1;
+    background: transparent;
+    border: 0;
+    border-radius: 10px;
+  }
+
+  .header-person {
+    flex: 1;
+    min-width: 0;
+    gap: 9px;
+  }
+
+  .header-person .avatar {
+    flex-basis: 40px;
+    width: 40px;
+    height: 40px;
+  }
+
+  .header-buttons {
+    gap: 5px;
+  }
+
+  .header-buttons button {
+    width: 36px;
+    height: 36px;
+    font-size: 16px;
+  }
+
+  .messages {
+    flex: 1 1 auto;
+    min-height: 0;
+    gap: 10px;
+    padding: 16px 12px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .message {
+    max-width: 86%;
+    padding: 11px 13px;
+    font-size: 14px;
+  }
+
+  .message-composer {
+    flex: 0 0 auto;
+    gap: 8px;
+    min-height: 68px;
+    padding: 9px 12px;
+    padding-bottom: calc(9px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .message-input {
+    height: 46px;
+    font-size: 16px;
+  }
+
+  .send-button {
+    flex-basis: 42px;
+    width: 42px;
+    height: 42px;
+  }
+
+  .notice {
+    flex-shrink: 0;
+  }
+
+  .welcome-screen {
+    display: none;
+  }
+}
+
+/* Планшеты */
+
+@media (min-width: 701px) and (max-width: 1000px) {
+  .sidebar {
+    flex: 0 0 290px;
+    width: 290px;
+    min-width: 250px;
+  }
+
+  .chat-header {
+    padding: 0 16px;
+  }
+
+  .messages {
+    padding: 20px 16px;
+  }
+}
+
+/* Кнопка возврата не нужна на ПК */
+
+.mobile-back-button {
+  display: none;
+}
+
+@media (max-width: 700px) {
+  .mobile-back-button {
+    display: flex;
+  }
+}
+
+/* VOID MOBILE LAYOUT FIX */
+
+@media (max-width: 700px) {
+
+  .telegram-app:not(.mobile-chat-open) {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: 100vh;
+    height: 100dvh;
+  }
+
+  .telegram-app:not(.mobile-chat-open) > .sidebar {
+    display: flex;
+    flex: 1 1 100%;
+    flex-direction: column;
+    align-items: stretch;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    height: 100%;
+    padding: env(safe-area-inset-top, 0px) 0 0;
+    overflow: hidden;
+  }
+
+  .sidebar > .top-bar {
+    order: 1;
+    display: flex;
+    flex: 0 0 60px;
+    width: 100%;
+    min-height: 60px;
+    padding: 0 20px;
+  }
+
+  .sidebar > .search {
+    order: 2;
+    display: block;
+    flex: 0 0 46px;
+    width: calc(100% - 32px);
+    max-width: none;
+    height: 46px;
+    margin: 8px 16px 12px;
+  }
+
+  .sidebar > .chat-list,
+  .sidebar > .settings-panel {
+    order: 3;
+    display: flex;
+    flex: 1 1 0;
+    flex-direction: column;
+    align-items: stretch;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    min-height: 0;
+    padding: 8px 12px 16px;
+    overflow-x: hidden;
+    overflow-y: auto;
+  }
+
+  .sidebar > .settings-panel {
+    align-items: center;
+    justify-content: flex-start;
+    padding: 30px 20px;
+    text-align: center;
+  }
+
+  .sidebar .chat-item {
+    flex: 0 0 auto;
+    display: flex;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    justify-content: flex-start;
+    align-items: center;
+    text-align: left;
+  }
+
+  .sidebar .chat-info {
+    flex: 1 1 auto;
+    min-width: 0;
+    text-align: left;
+  }
+
+  .sidebar > .side-tabs {
+    order: 4;
+    display: flex;
+    flex: 0 0 auto;
+    flex-direction: row;
+    align-items: stretch;
+    justify-content: space-around;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    height: auto;
+    gap: 0;
+    padding: 7px 8px calc(7px + env(safe-area-inset-bottom, 0px));
+    margin: 0;
+    box-sizing: border-box;
+    background: #11101b;
+    border-top: 1px solid rgba(173, 135, 255, 0.16);
+  }
+
+  .sidebar > .side-tabs button {
+    display: flex;
+    flex: 1 1 0;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    width: 33.333%;
+    min-width: 0;
+    min-height: 52px;
+    padding: 6px 2px;
+    margin: 0;
+    text-align: center;
+    white-space: nowrap;
+    font-size: 12px;
+    border: 0;
+    border-radius: 10px;
+  }
+
+  .sidebar > .sidebar-bottom {
+    display: none;
+  }
+
+  .telegram-app.mobile-chat-open {
+    display: block;
+    width: 100%;
+    height: 100vh;
+    height: 100dvh;
+  }
+
+  .telegram-app.mobile-chat-open > .chat-window {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    width: 100%;
+    height: 100%;
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+}
