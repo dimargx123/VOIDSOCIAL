@@ -1850,3 +1850,271 @@ select:focus-visible {
     font-size: 10px;
   }
 }
+
+/* ==========================================
+   VOID NEXT STAGE: REALTIME + THEMES + CHANNEL SETTINGS
+   ========================================== */
+
+/* Current theme values are supplied by App.tsx on .telegram-app. */
+.telegram-app .message {
+  background: var(--void-incoming, #1b1928);
+  border-radius: var(--void-message-radius, 18px) var(--void-message-radius, 18px) var(--void-message-radius, 18px) 5px;
+  font-size: var(--void-message-size, 14px);
+}
+
+.telegram-app .message.outgoing {
+  background: var(--void-outgoing, linear-gradient(120deg, #7544dc, #5630a8));
+  border-radius: var(--void-message-radius, 18px) var(--void-message-radius, 18px) 5px var(--void-message-radius, 18px);
+}
+
+.telegram-app .side-tabs button.tab-active,
+.telegram-app .send-button,
+.telegram-app .channel-primary-button,
+.telegram-app .channel-publish-form button,
+.telegram-app .channel-admin-form button,
+.telegram-app .channel-save-button {
+  border-color: color-mix(in srgb, var(--void-accent, #8957ff) 35%, transparent);
+}
+
+.telegram-app .send-button,
+.telegram-app .channel-primary-button,
+.telegram-app .channel-publish-form button,
+.telegram-app .channel-admin-form button,
+.telegram-app .channel-save-button {
+  background: var(--void-accent, #8957ff);
+}
+
+.telegram-app .search:focus,
+.telegram-app .message-input:focus {
+  border-color: var(--void-accent, #8957ff);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--void-accent, #8957ff) 15%, transparent);
+}
+
+.telegram-app[data-void-theme="midnight"] { --blue: #8b94ff; }
+.telegram-app[data-void-theme="ocean"] { --blue: #35a9e8; }
+.telegram-app[data-void-theme="emerald"] { --blue: #35c79a; }
+.telegram-app[data-void-theme="rose"] { --blue: #f078a7; }
+.telegram-app[data-void-theme="graphite"] { --blue: #a5a5b5; }
+
+.presence-dot {
+  flex: 0 0 9px;
+  width: 9px;
+  height: 9px;
+  margin-left: 5px;
+  background: #35d58a;
+  border: 2px solid rgba(16, 15, 25, 0.95);
+  border-radius: 50%;
+  box-shadow: 0 0 10px rgba(53, 213, 138, 0.45);
+}
+
+.typing-indicator {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 5px;
+  padding: 8px 18px 10px;
+  color: #b7a4e7;
+  font-size: 11px;
+}
+
+.typing-indicator span {
+  display: block;
+  width: 5px;
+  height: 5px;
+  background: var(--void-accent, #8957ff);
+  border-radius: 50%;
+  animation: voidTypingPulse 1s infinite ease-in-out;
+}
+
+.typing-indicator span:nth-child(2) { animation-delay: 0.15s; }
+.typing-indicator span:nth-child(3) { animation-delay: 0.3s; }
+
+@keyframes voidTypingPulse {
+  0%, 60%, 100% { opacity: 0.35; transform: translateY(0); }
+  30% { opacity: 1; transform: translateY(-3px); }
+}
+
+.message-read-state {
+  color: #d7c5ff;
+  white-space: nowrap;
+}
+
+.theme-control-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 65px;
+  padding: 12px 0;
+  border-bottom: 1px solid rgba(255,255,255,0.06);
+}
+
+.theme-control-row > span {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.theme-control-row strong {
+  color: #f1edff;
+  font-size: 12px;
+}
+
+.theme-control-row small {
+  color: #85839b;
+  font-size: 10px;
+}
+
+.theme-control-row .settings-select {
+  flex: 0 0 auto;
+}
+
+.void-range {
+  width: min(42%, 170px);
+  accent-color: var(--void-accent, #8957ff);
+}
+
+.theme-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 11px;
+  padding: 14px 0 18px;
+}
+
+.theme-swatches button {
+  width: 29px;
+  height: 29px;
+  border: 3px solid transparent;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgba(255,255,255,0.15);
+}
+
+.theme-swatches button.selected {
+  outline: 2px solid #f3edff;
+  outline-offset: 3px;
+}
+
+.channel-subscriber-summary {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  padding: 10px 12px;
+  margin: 0 0 14px;
+  color: #a49bb8;
+  background: rgba(137,87,255,0.09);
+  border: 1px solid rgba(173,135,255,0.12);
+  border-radius: 11px;
+}
+
+.channel-subscriber-summary strong {
+  color: #e8ddff;
+  font-size: 20px;
+}
+
+.channel-subscriber-summary span {
+  font-size: 10px;
+}
+
+.channel-edit-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 13px;
+  margin-bottom: 14px;
+  background: rgba(0,0,0,0.12);
+  border: 1px solid rgba(173,135,255,0.12);
+  border-radius: 13px;
+}
+
+.channel-edit-form > label:not(.channel-public-option) {
+  margin-top: 5px;
+  color: #bdb4d2;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.channel-edit-form > input:not([type="file"]),
+.channel-edit-form > textarea,
+.channel-edit-form .channel-username-input input {
+  width: 100%;
+  min-width: 0;
+  padding: 11px 12px;
+  color: #f4efff;
+  background: rgba(255,255,255,0.045);
+  border: 1px solid rgba(173,135,255,0.14);
+  border-radius: 10px;
+  outline: none;
+  font: inherit;
+  font-size: 12px;
+}
+
+.channel-edit-form > textarea {
+  min-height: 75px;
+  resize: vertical;
+}
+
+.channel-edit-form > input[type="file"] {
+  max-width: 100%;
+  color: #aaa4b9;
+  font-size: 10px;
+}
+
+.channel-edit-form .channel-public-option {
+  margin: 7px 0;
+}
+
+.channel-save-button {
+  min-height: 42px;
+  padding: 0 15px;
+  color: white;
+  border: 0;
+  border-radius: 10px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+/* Keep the chat actions popup above the scrollable message area. */
+.telegram-app .chat-window { isolation: isolate; }
+.telegram-app .chat-header {
+  position: relative;
+  z-index: 100;
+  isolation: isolate;
+  overflow: visible;
+}
+.telegram-app .chat-header .header-buttons { position: relative; z-index: 2; }
+.telegram-app .chat-header .chat-actions-menu {
+  position: absolute;
+  top: calc(100% + 5px);
+  right: 12px;
+  z-index: 1000;
+  display: flex;
+  width: min(280px, calc(100vw - 24px));
+  max-height: min(70vh, 430px);
+  flex-direction: column;
+  gap: 4px;
+  padding: 9px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  background: #171522;
+  border: 1px solid rgba(173,135,255,0.3);
+  border-radius: 16px;
+  box-shadow: 0 18px 55px rgba(0,0,0,0.65);
+  animation: voidChatMenuAppear 0.16s ease-out;
+}
+
+@keyframes voidChatMenuAppear {
+  from { opacity: 0; transform: translateY(-7px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@media (max-width: 700px) {
+  .telegram-app.mobile-chat-open .chat-header { z-index: 100; }
+  .telegram-app.mobile-chat-open .chat-actions-menu {
+    right: 8px;
+    width: min(280px, calc(100vw - 16px));
+  }
+  .theme-control-row { align-items: flex-start; }
+  .channel-edit-form { padding: 10px; }
+}

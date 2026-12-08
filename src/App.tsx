@@ -41,6 +41,14 @@ type ChatUserState = {
 
 type ChannelRole = 'owner' | 'admin' | 'subscriber'
 
+type PresencePayload = {
+  user_id: string
+  username?: string
+  show_online?: boolean
+}
+
+type ThemeName = 'ultraviolet' | 'midnight' | 'ocean' | 'emerald' | 'rose' | 'graphite'
+
 type VoidChannel = {
   id: string
   owner_id: string
@@ -51,6 +59,7 @@ type VoidChannel = {
   is_public: boolean
   created_at: string
   role: ChannelRole | null
+  subscriber_count?: number
 }
 
 type VoidChannelPost = {
@@ -90,6 +99,15 @@ type PrivacyPreferences = {
   allowCalls: boolean
   allowUnknownMessages: boolean
   hideMessagePreview: boolean
+}
+
+const themePresets: Record<ThemeName, { label: string; accent: string; incoming: string; outgoing: string }> = {
+  ultraviolet: { label: 'Ultraviolet', accent: '#8957ff', incoming: '#1b1928', outgoing: 'linear-gradient(120deg, #7544dc, #5630a8)' },
+  midnight: { label: 'Midnight', accent: '#8b94ff', incoming: '#1b1d2b', outgoing: 'linear-gradient(120deg, #555fc5, #343d91)' },
+  ocean: { label: 'Ocean', accent: '#35a9e8', incoming: '#17232d', outgoing: 'linear-gradient(120deg, #238bb9, #155b88)' },
+  emerald: { label: 'Emerald', accent: '#35c79a', incoming: '#172722', outgoing: 'linear-gradient(120deg, #169b75, #11674f)' },
+  rose: { label: 'Rose', accent: '#f078a7', incoming: '#2a1b29', outgoing: 'linear-gradient(120deg, #bd4d85, #81325c)' },
+  graphite: { label: 'Graphite', accent: '#a5a5b5', incoming: '#22232a', outgoing: 'linear-gradient(120deg, #626675, #3f4350)' },
 }
 
 const defaultPrivacy: PrivacyPreferences = {
@@ -160,6 +178,14 @@ function App() {
   const [myProfile, setMyProfile] = useState<Profile | null>(null)
   const [chatStates, setChatStates] = useState<Record<string, ChatUserState>>({})
   const [chatActionsOpen, setChatActionsOpen] = useState(false)
+  const [presenceByUser, setPresenceByUser] = useState<Record<string, PresencePayload>>({})
+  const [peerTyping, setPeerTyping] = useState(false)
+  const [peerLastReadAt, setPeerLastReadAt] = useState<string | null>(null)
+  const presenceChannelRef = useRef<any>(null)
+  const typingChannelRef = useRef<any>(null)
+  const typingTimeoutRef = useRef<number | null>(null)
+  const peerTypingTimeoutRef = useRef<number | null>(null)
+  const lastTypingBroadcastRef = useRef(0)
 
   const [channels, setChannels] = useState<VoidChannel[]>([])
   const [activeChannel, setActiveChannel] = useState<VoidChannel | null>(null)
@@ -176,6 +202,11 @@ function App() {
   const [channelInviteUsername, setChannelInviteUsername] = useState('')
   const [channelAdminUsername, setChannelAdminUsername] = useState('')
   const [channelBusy, setChannelBusy] = useState(false)
+  const [channelEditName, setChannelEditName] = useState('')
+  const [channelEditUsername, setChannelEditUsername] = useState('')
+  const [channelEditDescription, setChannelEditDescription] = useState('')
+  const [channelEditPublic, setChannelEditPublic] = useState(true)
+  const [channelEditAvatarFile, setChannelEditAvatarFile] = useState<File | null>(null)
 
   const [tab, setTab] = useState<Tab>('chats')
   const [settingsSection, setSettingsSection] = useState<SettingsSection>('main')
@@ -193,6 +224,9 @@ function App() {
   const [callNotifications, setCallNotifications] = useState(true)
   const [soundEnabled, setSoundEnabled] = useState(true)
   const [language, setLanguage] = useState('ru')
+  const [themeName, setThemeName] = useState<ThemeName>('ultraviolet')
+  const [messageFontSize, setMessageFontSize] = useState(14)
+  const [messageRadius, setMessageRadius] = useState(18)
 
   const messagesContainerRef = useRef<HTMLElement | null>(null)
   const chatsRef = useRef<Chat[]>([])
@@ -397,9 +431,21 @@ function App() {
       (memberResult.data ?? []).map(item => [item.channel_id, item.role as ChannelRole] as const)
     )
 
-    const mapped = (channelResult.data ?? []).map(item => ({
-      ...item,
-      role: item.owner_id === id ? 'owner' as ChannelRole : roles.get(item.id) ?? null,
+    const mapped = await Promise.all((channelResult.data ?? []).map(async item => {
+      const { data: count, error: countError } = await supabase.rpc(
+        'get_void_channel_subscriber_count',
+        { p_channel_id: item.id }
+      )
+
+      if (countError) {
+        console.warn('Channel subscriber count unavailable:', countError.message)
+      }
+
+      return {
+        ...item,
+        subscriber_count: Number(count ?? 0),
+        role: item.owner_id === id ? 'owner' as ChannelRole : roles.get(item.id) ?? null,
+      }
     })) as VoidChannel[]
 
     setChannels(mapped)
@@ -562,6 +608,176 @@ function App() {
     if (!userId || !privacyReady) return
     localStorage.setItem(`void-privacy-${userId}`, JSON.stringify(privacy))
   }, [userId, privacy, privacyReady])
+
+  // Persist appearance preferences per account on this browser.
+  useEffect(() => {
+    if (!userId) return
+    try {
+      const saved = localStorage.getItem(`void-appearance-${userId}`)
+      if (!saved) return
+      const parsed = JSON.parse(saved) as { themeName?: ThemeName; messageFontSize?: number; messageRadius?: number }
+      if (parsed.themeName && parsed.themeName in themePresets) setThemeName(parsed.themeName)
+      if (typeof parsed.messageFontSize === 'number') setMessageFontSize(Math.min(18, Math.max(12, parsed.messageFontSize)))
+      if (typeof parsed.messageRadius === 'number') setMessageRadius(Math.min(28, Math.max(8, parsed.messageRadius)))
+    } catch (error) {
+      console.warn('Appearance settings could not be restored:', error)
+    }
+  }, [userId])
+
+  useEffect(() => {
+    if (!userId) return
+    localStorage.setItem(`void-appearance-${userId}`, JSON.stringify({ themeName, messageFontSize, messageRadius }))
+  }, [userId, themeName, messageFontSize, messageRadius])
+
+  // Presence: online state and live typing indicator. No phone number or email is exposed.
+  useEffect(() => {
+    if (!authenticated || !userId) return
+
+    const presenceChannel = supabase.channel('void-presence', {
+      config: { presence: { key: userId } },
+    })
+
+    const refreshPresence = () => {
+      const state = presenceChannel.presenceState() as Record<string, PresencePayload[]>
+      const next: Record<string, PresencePayload> = {}
+      Object.values(state).flat().forEach(entry => {
+        if (entry?.user_id) next[entry.user_id] = entry
+      })
+      setPresenceByUser(next)
+    }
+
+    presenceChannel
+      .on('presence', { event: 'sync' }, refreshPresence)
+      .on('presence', { event: 'join' }, refreshPresence)
+      .on('presence', { event: 'leave' }, refreshPresence)
+      .subscribe(async (status: string) => {
+        if (status === 'SUBSCRIBED') {
+          await presenceChannel.track({
+            user_id: userId,
+            username: myProfile?.username ?? '',
+            show_online: privacy.showOnline,
+          })
+        }
+      })
+
+    presenceChannelRef.current = presenceChannel
+
+    return () => {
+      if (typingTimeoutRef.current !== null) {
+        window.clearTimeout(typingTimeoutRef.current)
+        typingTimeoutRef.current = null
+      }
+      void presenceChannel.untrack()
+      void supabase.removeChannel(presenceChannel)
+      presenceChannelRef.current = null
+      setPresenceByUser(previous => {
+        const next = { ...previous }
+        delete next[userId]
+        return next
+      })
+    }
+  }, [authenticated, userId])
+
+  useEffect(() => {
+    const presenceChannel = presenceChannelRef.current
+    if (!presenceChannel || !userId) return
+    void presenceChannel.track({
+      user_id: userId,
+      username: myProfile?.username ?? '',
+      show_online: privacy.showOnline,
+    })
+  }, [userId, myProfile?.username, privacy.showOnline])
+
+  // Typing is a short-lived broadcast, not repeated Presence.track() calls.
+  useEffect(() => {
+    if (!activeChat || !userId) {
+      setPeerTyping(false)
+      return
+    }
+
+    const typingChannel = supabase
+      .channel('void-typing-' + activeChat.id, { config: { broadcast: { self: false } } })
+      .on('broadcast', { event: 'typing' }, ({ payload }: { payload: { sender_id?: string; is_typing?: boolean } }) => {
+        if (payload?.sender_id === userId) return
+        setPeerTyping(Boolean(payload?.is_typing))
+        if (peerTypingTimeoutRef.current !== null) window.clearTimeout(peerTypingTimeoutRef.current)
+        if (payload?.is_typing) {
+          peerTypingTimeoutRef.current = window.setTimeout(() => setPeerTyping(false), 2200)
+        }
+      })
+      .subscribe()
+
+    typingChannelRef.current = typingChannel
+
+    return () => {
+      if (typingTimeoutRef.current !== null) window.clearTimeout(typingTimeoutRef.current)
+      if (peerTypingTimeoutRef.current !== null) window.clearTimeout(peerTypingTimeoutRef.current)
+      void typingChannel.send({
+        type: 'broadcast',
+        event: 'typing',
+        payload: { sender_id: userId, is_typing: false },
+      })
+      void supabase.removeChannel(typingChannel)
+      typingChannelRef.current = null
+      setPeerTyping(false)
+    }
+  }, [activeChat?.id, userId])
+
+  // Read receipts: update this user's read cursor and subscribe to the peer's cursor.
+  useEffect(() => {
+    if (!activeChat || !userId) {
+      setPeerLastReadAt(null)
+      return
+    }
+
+    let cancelled = false
+    const refreshPeerRead = async () => {
+      const { data, error } = await supabase
+        .from('void_chat_reads')
+        .select('user_id, last_read_at')
+        .eq('conversation_id', activeChat.id)
+        .neq('user_id', userId)
+        .order('last_read_at', { ascending: false })
+        .limit(1)
+
+      if (cancelled) return
+      if (error) {
+        console.warn('Read receipts unavailable. Apply the latest SQL migration.', error.message)
+        return
+      }
+      setPeerLastReadAt(data?.[0]?.last_read_at ?? null)
+    }
+
+    void refreshPeerRead()
+    const readChannel = supabase
+      .channel('void-chat-reads-' + activeChat.id)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'void_chat_reads', filter: 'conversation_id=eq.' + activeChat.id },
+        () => { void refreshPeerRead() }
+      )
+      .subscribe()
+
+    return () => {
+      cancelled = true
+      void supabase.removeChannel(readChannel)
+    }
+  }, [activeChat?.id, userId])
+
+  useEffect(() => {
+    if (!activeChat || !userId || !privacy.readReceipts || messages.length === 0) return
+    const latest = messages[messages.length - 1]
+    void supabase
+      .from('void_chat_reads')
+      .upsert({
+        user_id: userId,
+        conversation_id: activeChat.id,
+        last_read_at: latest.created_at,
+      }, { onConflict: 'user_id,conversation_id' })
+      .then(({ error }: { error: { message: string } | null }) => {
+        if (error) console.warn('Could not update read receipt:', error.message)
+      })
+  }, [activeChat?.id, messages, privacy.readReceipts, userId])
 
   // Subscribe to new messages across all conversations and keep the inbox sorted.
   useEffect(() => {
@@ -793,6 +1009,37 @@ function App() {
     }
   }
 
+  function sendTypingBroadcast(isTyping: boolean) {
+    const channel = typingChannelRef.current
+    if (!channel) return
+    void channel.send({
+      type: 'broadcast',
+      event: 'typing',
+      payload: { sender_id: userId, is_typing: isTyping },
+    })
+  }
+
+  function updateMessageDraft(value: string) {
+    setMessage(value)
+    if (!typingChannelRef.current) return
+
+    if (typingTimeoutRef.current !== null) window.clearTimeout(typingTimeoutRef.current)
+
+    if (value.trim()) {
+      const now = Date.now()
+      // Throttle broadcasts so every keystroke does not flood Realtime.
+      if (now - lastTypingBroadcastRef.current > 900) {
+        sendTypingBroadcast(true)
+        lastTypingBroadcastRef.current = now
+      }
+      typingTimeoutRef.current = window.setTimeout(() => {
+        sendTypingBroadcast(false)
+      }, 1700)
+    } else {
+      sendTypingBroadcast(false)
+    }
+  }
+
   async function sendMessage(event: React.FormEvent) {
     event.preventDefault()
     const content = message.trim()
@@ -814,7 +1061,11 @@ function App() {
       })
 
     if (error) showNotice('Сообщение не отправлено: ' + error.message)
-    else setMessage('')
+    else {
+      setMessage('')
+      if (typingTimeoutRef.current !== null) window.clearTimeout(typingTimeoutRef.current)
+      sendTypingBroadcast(false)
+    }
     setBusy(false)
   }
 
@@ -895,6 +1146,80 @@ function App() {
     showNotice(blocked ? 'Блокировка снята' : 'Диалог заблокирован')
   }
 
+  function toggleChannelManagement() {
+    if (!showChannelManagement && activeChannel) {
+      setChannelEditName(activeChannel.name)
+      setChannelEditUsername(activeChannel.username ?? '')
+      setChannelEditDescription(activeChannel.description ?? '')
+      setChannelEditPublic(activeChannel.is_public)
+      setChannelEditAvatarFile(null)
+      void loadChannelMembers(activeChannel.id)
+    }
+    setShowChannelManagement(value => !value)
+  }
+
+  async function saveChannelSettings(event: React.FormEvent) {
+    event.preventDefault()
+    if (!activeChannel || activeChannel.role !== 'owner' || channelBusy) return
+
+    const username = channelEditUsername.trim().replace(/^@/, '').toLowerCase()
+    if (username && !/^[a-z0-9_]{4,32}$/.test(username)) {
+      showNotice('Username канала: 4–32 символа, латиница, цифры и _')
+      return
+    }
+
+    setChannelBusy(true)
+    try {
+      let avatarUrl = activeChannel.avatar_url
+      if (channelEditAvatarFile) {
+        if (!channelEditAvatarFile.type.startsWith('image/')) {
+          throw new Error('Для аватара нужен файл изображения')
+        }
+        if (channelEditAvatarFile.size > 5 * 1024 * 1024) {
+          throw new Error('Размер аватара не должен превышать 5 МБ')
+        }
+        const extension = channelEditAvatarFile.name.split('.').pop()?.toLowerCase() || 'jpg'
+        const path = `${activeChannel.id}/avatar-${Date.now()}.${extension}`
+        const upload = await supabase.storage
+          .from('void-channel-avatars')
+          .upload(path, channelEditAvatarFile, { upsert: true, contentType: channelEditAvatarFile.type })
+        if (upload.error) throw upload.error
+        avatarUrl = supabase.storage.from('void-channel-avatars').getPublicUrl(path).data.publicUrl
+      }
+
+      const { error } = await supabase
+        .from('void_channels')
+        .update({
+          name: channelEditName.trim(),
+          username: username || null,
+          description: channelEditDescription.trim(),
+          is_public: channelEditPublic,
+          avatar_url: avatarUrl,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', activeChannel.id)
+
+      if (error) throw error
+
+      const updated = {
+        ...activeChannel,
+        name: channelEditName.trim(),
+        username: username || null,
+        description: channelEditDescription.trim(),
+        is_public: channelEditPublic,
+        avatar_url: avatarUrl,
+      }
+      setActiveChannel(updated)
+      setChannels(previous => previous.map(item => item.id === updated.id ? updated : item))
+      setChannelEditAvatarFile(null)
+      showNotice('Настройки канала сохранены')
+    } catch (error) {
+      showNotice(error instanceof Error ? error.message : 'Не удалось сохранить настройки канала')
+    } finally {
+      setChannelBusy(false)
+    }
+  }
+
   function selectChannel(channel: VoidChannel) {
     setActiveChat(null)
     setActiveChannel(channel)
@@ -950,7 +1275,7 @@ function App() {
         }
       }
 
-      const created: VoidChannel = { ...data, avatar_url: avatarUrl, role: 'owner' }
+      const created: VoidChannel = { ...data, avatar_url: avatarUrl, role: 'owner', subscriber_count: 1 }
       setChannels(previous => [created, ...previous.filter(item => item.id !== created.id)])
       setActiveChannel(created)
       setChannelName('')
@@ -979,8 +1304,9 @@ function App() {
     }
 
     const joined = { ...channel, role: 'subscriber' as ChannelRole }
-    setChannels(previous => previous.map(item => item.id === channel.id ? joined : item))
-    setActiveChannel(joined)
+    setChannels(previous => previous.map(item => item.id === channel.id ? { ...joined, subscriber_count: (item.subscriber_count ?? 0) + 1 } : item))
+    setActiveChannel({ ...joined, subscriber_count: (channel.subscriber_count ?? 0) + 1 })
+    void loadChannels(userId)
     showNotice('Ты подписался на канал')
   }
 
@@ -1033,6 +1359,7 @@ function App() {
 
     setChannelInviteUsername('')
     await loadChannelMembers(activeChannel.id)
+    void loadChannels(userId)
     showNotice(`@${profile.username} добавлен в канал`)
   }
 
@@ -1067,6 +1394,7 @@ function App() {
 
     setChannelAdminUsername('')
     await loadChannelMembers(activeChannel.id)
+    void loadChannels(userId)
     showNotice(`@${profile.username} назначен администратором`)
   }
 
@@ -1088,6 +1416,7 @@ function App() {
     }
 
     await loadChannelMembers(activeChannel.id)
+    void loadChannels(userId)
     showNotice('Участник удалён из канала')
   }
 
@@ -1106,7 +1435,7 @@ function App() {
       return
     }
 
-    setChannels(previous => previous.map(item => item.id === activeChannel.id ? { ...item, role: null } : item))
+    setChannels(previous => previous.map(item => item.id === activeChannel.id ? { ...item, role: null, subscriber_count: Math.max(0, (item.subscriber_count ?? 1) - 1) } : item))
     setActiveChannel(null)
     setChannelPosts([])
     showNotice('Ты отписался от канала')
@@ -1191,7 +1520,17 @@ function App() {
   }
 
   return (
-    <div className={`telegram-app ${(activeChat || (tab === 'channels' && (activeChannel || showCreateChannel))) ? 'mobile-chat-open' : ''} ${compactMode ? 'compact-mode' : ''} ${!animations ? 'no-animations' : ''}`}>
+    <div
+      data-void-theme={themeName}
+      style={{
+        '--void-accent': themePresets[themeName].accent,
+        '--void-incoming': themePresets[themeName].incoming,
+        '--void-outgoing': themePresets[themeName].outgoing,
+        '--void-message-radius': `${messageRadius}px`,
+        '--void-message-size': `${messageFontSize}px`,
+      } as any}
+      className={`telegram-app ${(activeChat || (tab === 'channels' && (activeChannel || showCreateChannel))) ? 'mobile-chat-open' : ''} ${compactMode ? 'compact-mode' : ''} ${!animations ? 'no-animations' : ''}`}
+    >
       <aside className="sidebar">
         <div className="top-bar">
           <div className="void-logo">VOID</div>
@@ -1224,6 +1563,9 @@ function App() {
                   <div className="chat-title">{chatName(chat)}</div>
                   <div className="chat-preview">{chat.lastMessage || (chat.type === 'group' ? 'Группа' : 'Личный диалог')}</div>
                 </div>
+                {chat.type === 'direct' && chat.otherUser && presenceByUser[chat.otherUser.id]?.show_online && (
+                  <span className="presence-dot" title="В сети" />
+                )}
               </button>
             ))}
             {chats.length === 0 && <div className="empty-sidebar">Здесь пока нет диалогов.<br />Нажми «Новый чат», чтобы найти пользователя.</div>}
@@ -1281,7 +1623,7 @@ function App() {
                   <div className="chat-info">
                     <div className="chat-title">{channel.name}</div>
                     <div className="chat-preview">
-                      {channel.role === 'owner' ? 'Владелец' : channel.role === 'admin' ? 'Администратор' : channel.role === 'subscriber' ? 'Подписка' : 'Публичный канал'}
+                      {(channel.subscriber_count ?? 0).toLocaleString('ru-RU')} подписчиков · {channel.role === 'owner' ? 'Владелец' : channel.role === 'admin' ? 'Администратор' : channel.role === 'subscriber' ? 'Подписка' : 'Публичный канал'}
                     </div>
                   </div>
                 </button>
@@ -1339,7 +1681,13 @@ function App() {
                 <div className="avatar">{chatName(activeChat)[0]?.toUpperCase()}</div>
                 <div className="header-person-text">
                   <div className="chat-title">{chatName(activeChat)}</div>
-                  <div className="chat-preview">Открыть профиль</div>
+                  <div className="chat-preview">
+                    {peerTyping
+                      ? 'печатает…'
+                      : activeChat.otherUser && presenceByUser[activeChat.otherUser.id]?.show_online
+                        ? 'в сети'
+                        : 'Открыть профиль'}
+                  </div>
                 </div>
               </button>
               <div className="header-buttons">
@@ -1376,6 +1724,11 @@ function App() {
                   <div>{item.content}</div>
                   <span className="message-time">
                     {new Date(item.created_at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}
+                    {item.sender_id === userId && (
+                      <span className="message-read-state">
+                        {peerLastReadAt && new Date(peerLastReadAt).getTime() >= new Date(item.created_at).getTime() ? ' · ✓✓ Прочитано' : ' · ✓ Отправлено'}
+                      </span>
+                    )}
                   </span>
                 </div>
               ))}
@@ -1387,6 +1740,9 @@ function App() {
               )}
             </section>
 
+            {peerTyping && (
+              <div className="typing-indicator"><span /><span /><span /> Собеседник печатает</div>
+            )}
             {notice && <div className="notice" onClick={() => setNotice('')}>{notice} ×</div>}
             {chatStates[activeChat.id]?.is_blocked ? (
               <div className="blocked-chat-banner">
@@ -1395,7 +1751,7 @@ function App() {
               </div>
             ) : (
               <form className="message-composer" onSubmit={sendMessage}>
-                <input className="message-input" placeholder="Написать сообщение..." value={message} onChange={event => setMessage(event.target.value)} />
+                <input className="message-input" placeholder="Написать сообщение..." value={message} onChange={event => updateMessageDraft(event.target.value)} />
                 <button className="send-button" type="submit" disabled={busy || !message.trim()}>↑</button>
               </form>
             )}
@@ -1441,11 +1797,11 @@ function App() {
                     </div>
                     <div className="channel-header-info">
                       <h1>{activeChannel.name}</h1>
-                      <p>{activeChannel.username ? '@' + activeChannel.username : activeChannel.is_public ? 'Публичный канал' : 'Приватный канал'} · {activeChannel.role ? activeChannel.role === 'owner' ? 'Владелец' : activeChannel.role === 'admin' ? 'Администратор' : 'Подписчик' : 'Не подписан'}</p>
+                      <p>{activeChannel.username ? '@' + activeChannel.username : activeChannel.is_public ? 'Публичный канал' : 'Приватный канал'} · {(activeChannel.subscriber_count ?? 0).toLocaleString('ru-RU')} подписчиков · {activeChannel.role ? activeChannel.role === 'owner' ? 'Владелец' : activeChannel.role === 'admin' ? 'Администратор' : 'Подписчик' : 'Не подписан'}</p>
                     </div>
                   </div>
                   {(activeChannel.role === 'owner' || activeChannel.role === 'admin') && (
-                    <button className="channel-manage-button" onClick={() => setShowChannelManagement(value => !value)}>
+                    <button className="channel-manage-button" onClick={toggleChannelManagement}>
                       {showChannelManagement ? 'Закрыть управление' : 'Управление'}
                     </button>
                   )}
@@ -1456,6 +1812,24 @@ function App() {
                 {showChannelManagement && (activeChannel.role === 'owner' || activeChannel.role === 'admin') && (
                   <div className="channel-management-panel">
                     <h3>Управление каналом</h3>
+                    <div className="channel-subscriber-summary">
+                      <strong>{(activeChannel.subscriber_count ?? 0).toLocaleString('ru-RU')}</strong>
+                      <span>подписчиков</span>
+                    </div>
+                    {activeChannel.role === 'owner' && (
+                      <form className="channel-edit-form" onSubmit={saveChannelSettings}>
+                        <label>Название канала</label>
+                        <input value={channelEditName} onChange={event => setChannelEditName(event.target.value)} maxLength={80} required />
+                        <label>Публичная ссылка</label>
+                        <div className="channel-username-input"><span>@</span><input value={channelEditUsername} onChange={event => setChannelEditUsername(event.target.value)} maxLength={32} placeholder="channel_name" /></div>
+                        <label>Описание</label>
+                        <textarea value={channelEditDescription} onChange={event => setChannelEditDescription(event.target.value)} maxLength={500} />
+                        <label className="channel-public-option"><input type="checkbox" checked={channelEditPublic} onChange={event => setChannelEditPublic(event.target.checked)} /><span><strong>Публичный канал</strong><small>Разрешить поиск канала внутри VOID</small></span></label>
+                        <label>Новый аватар</label>
+                        <input type="file" accept="image/png,image/jpeg,image/webp" onChange={event => setChannelEditAvatarFile(event.target.files?.[0] ?? null)} />
+                        <button className="channel-save-button" type="submit" disabled={channelBusy || !channelEditName.trim()}>{channelBusy ? 'Сохраняю...' : 'Сохранить настройки'}</button>
+                      </form>
+                    )}
                     {activeChannel.role === 'owner' && (
                       <button type="button" className="channel-delete-button" onClick={() => void deleteChannel()}>Удалить канал</button>
                     )}
@@ -1523,7 +1897,7 @@ function App() {
                       <div className="channel-header-avatar">{channel.avatar_url ? <img src={channel.avatar_url} alt="" /> : channel.name[0]?.toUpperCase()}</div>
                       <strong>{channel.name}</strong>
                       <small>{channel.username ? '@' + channel.username : 'Канал VOID'}</small>
-                      <span>{channel.role ? channel.role === 'owner' ? 'Владелец' : channel.role === 'admin' ? 'Администратор' : 'Подписан' : 'Открытый канал'}</span>
+                      <span>{(channel.subscriber_count ?? 0).toLocaleString('ru-RU')} подписчиков · {channel.role ? channel.role === 'owner' ? 'Владелец' : channel.role === 'admin' ? 'Администратор' : 'Подписан' : 'Открытый канал'}</span>
                     </button>
                   ))}
                 </div>
@@ -1577,7 +1951,11 @@ function App() {
 
             {settingsSection === 'appearance' && (
               <div className="settings-card">
-                <div className="appearance-preview"><div className="appearance-preview-logo">VOID</div><span>Dark ultraviolet</span><small>Текущая тема</small></div>
+                <div className="appearance-preview"><div className="appearance-preview-logo">VOID</div><span>{themePresets[themeName].label}</span><small>Активная тема</small></div>
+                <label className="theme-control-row"><span><strong>Цветовая тема</strong><small>Меняет акцент и цвета сообщений</small></span><select className="settings-select" value={themeName} onChange={event => setThemeName(event.target.value as ThemeName)}>{Object.entries(themePresets).map(([id, preset]) => <option key={id} value={id}>{preset.label}</option>)}</select></label>
+                <div className="theme-swatches">{Object.entries(themePresets).map(([id, preset]) => <button key={id} type="button" title={preset.label} aria-label={preset.label} className={themeName === id ? 'selected' : ''} style={{ background: preset.accent }} onClick={() => setThemeName(id as ThemeName)} />)}</div>
+                <label className="theme-control-row"><span><strong>Размер текста сообщений</strong><small>{messageFontSize}px</small></span><input className="void-range" type="range" min="12" max="18" value={messageFontSize} onChange={event => setMessageFontSize(Number(event.target.value))} /></label>
+                <label className="theme-control-row"><span><strong>Закругление сообщений</strong><small>{messageRadius}px</small></span><input className="void-range" type="range" min="8" max="28" value={messageRadius} onChange={event => setMessageRadius(Number(event.target.value))} /></label>
                 <SettingsToggle label="Компактный режим" description="Уменьшить расстояния между элементами" checked={compactMode} onChange={() => setCompactMode(value => !value)} />
                 <SettingsToggle label="Анимации интерфейса" description="Плавные переходы и эффекты" checked={animations} onChange={() => setAnimations(value => !value)} />
               </div>
@@ -1643,7 +2021,7 @@ function App() {
               {profileToShow.avatar_url ? <img src={profileToShow.avatar_url} alt="Аватар пользователя" /> : profileToShow.username[0]?.toUpperCase() || 'V'}
             </div>
             <div className="void-profile-name">@{profileToShow.username}</div>
-            <div className="void-profile-status">Пользователь VOID</div>
+            <div className="void-profile-status">{presenceByUser[profileToShow.id]?.show_online ? '● В сети' : 'Пользователь VOID'}</div>
             <div className="void-profile-divider" />
             <div className="void-profile-field"><span>О СЕБЕ</span><strong>{profileToShow.about || 'Пользователь пока ничего не рассказал о себе.'}</strong></div>
             <div className="void-profile-field"><span>VOID ID</span><strong>{profileToShow.id}</strong></div>
