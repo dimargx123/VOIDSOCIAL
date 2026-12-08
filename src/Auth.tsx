@@ -1,4 +1,4 @@
-﻿import { useEffect, useState, type FormEvent } from 'react'
+﻿import { useState, type FormEvent } from 'react'
 import { supabase } from './lib/supabase'
 import './Auth.css'
 
@@ -7,123 +7,101 @@ type Props = {
 }
 
 type Mode = 'login' | 'register'
-type Step = 'email' | 'code'
 
 export default function Auth({ onComplete }: Props) {
   const [mode, setMode] = useState<Mode>('register')
-  const [step, setStep] = useState<Step>('email')
   const [email, setEmail] = useState('')
   const [username, setUsername] = useState('')
-  const [code, setCode] = useState('')
+  const [password, setPassword] = useState('')
   const [error, setError] = useState('')
   const [info, setInfo] = useState('')
   const [busy, setBusy] = useState(false)
 
-  useEffect(() => {
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(
-      (_event, session) => {
-        if (session) onComplete()
-      }
-    )
-
-    return () => subscription.unsubscribe()
-  }, [onComplete])
-
-  async function sendCode(event?: FormEvent<HTMLFormElement>, requestedMode?: Mode) {
-    event?.preventDefault()
-
-    const currentMode = requestedMode ?? mode
-    const cleanEmail = email.trim().toLowerCase()
-    const cleanUsername = username.trim().replace(/^@/, '').toLowerCase()
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
 
     setError('')
     setInfo('')
+
+    const cleanEmail = email.trim().toLowerCase()
+    const cleanUsername = username.trim().replace(/^@/, '').toLowerCase()
 
     if (!cleanEmail) {
       setError('Введи Email.')
       return
     }
 
-    if (currentMode === 'register') {
-      if (!/^[a-z0-9_]{3,20}$/.test(cleanUsername)) {
-        setError('Username: 3–20 символов, только a-z, 0-9 и _.')
-        return
-      }
+    if (password.length < 8) {
+      setError('Пароль должен содержать минимум 8 символов.')
+      return
     }
 
-    setBusy(true)
-
-    try {
-      const { error: otpError } = await supabase.auth.signInWithOtp({
-        email: cleanEmail,
-        options: {
-          shouldCreateUser: currentMode === 'register',
-          data: currentMode === 'register'
-            ? { username: cleanUsername }
-            : undefined,
-        },
-      })
-
-      if (otpError) {
-        const message = otpError.message.toLowerCase()
-
-        if (message.includes('rate limit')) {
-          throw new Error('Слишком много запросов. Подожди немного и попробуй снова.')
-        }
-
-        if (message.includes('already registered')) {
-          throw new Error('Этот Email уже зарегистрирован. Переключись на вход.')
-        }
-
-        throw otpError
-      }
-
-      setMode(currentMode)
-      setStep('code')
-      setCode('')
-      setInfo('Код отправлен на ' + cleanEmail + '. Проверь входящие и папку «Спам».')
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Не удалось отправить код.')
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  async function verifyCode(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    setError('')
-    setInfo('')
-
-    const cleanEmail = email.trim().toLowerCase()
-    const cleanCode = code.trim()
-
-    if (!/^\d{8}$/.test(cleanCode)) {
-      setError('Введи восьмизначный код из письма.')
+    if (mode === 'register' && !/^[a-z0-9_]{3,20}$/.test(cleanUsername)) {
+      setError('Username: 3–20 символов, только a-z, 0-9 и _.')
       return
     }
 
     setBusy(true)
 
     try {
-      const { error: verifyError } = await supabase.auth.verifyOtp({
-        email: cleanEmail,
-        token: cleanCode,
-        type: 'email',
-      })
+      if (mode === 'register') {
+        const { data, error: signUpError } = await supabase.auth.signUp({
+          email: cleanEmail,
+          password,
+          options: {
+            data: {
+              username: cleanUsername,
+            },
+          },
+        })
 
-      if (verifyError) {
-        const message = verifyError.message.toLowerCase()
+        if (signUpError) {
+          const message = signUpError.message.toLowerCase()
 
-        if (message.includes('expired') || message.includes('invalid')) {
-          throw new Error('Код неверный или устарел. Запроси новый.')
+          if (message.includes('already registered') || message.includes('already been registered')) {
+            throw new Error('Этот Email уже зарегистрирован. Переключись на вход.')
+          }
+
+          if (message.includes('duplicate key') || message.includes('unique constraint')) {
+            throw new Error('Этот Username уже занят. Придумай другой.')
+          }
+
+          throw signUpError
         }
 
-        throw verifyError
-      }
+        if (data.session) {
+          onComplete()
+        } else {
+          setInfo('Аккаунт создан. Теперь войди, используя Email и пароль.')
+          setMode('login')
+          setPassword('')
+        }
+      } else {
+        const { data, error: signInError } = await supabase.auth.signInWithPassword({
+          email: cleanEmail,
+          password,
+        })
 
-      onComplete()
+        if (signInError) {
+          const message = signInError.message.toLowerCase()
+
+          if (message.includes('invalid login credentials')) {
+            throw new Error('Неверный Email или пароль.')
+          }
+
+          if (message.includes('email not confirmed')) {
+            throw new Error('Email не подтверждён. Проверь настройки Supabase.')
+          }
+
+          throw signInError
+        }
+
+        if (data.session) {
+          onComplete()
+        }
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Не удалось подтвердить код.')
+      setError(err instanceof Error ? err.message : 'Произошла ошибка. Попробуй ещё раз.')
     } finally {
       setBusy(false)
     }
@@ -131,15 +109,7 @@ export default function Auth({ onComplete }: Props) {
 
   function switchMode(nextMode: Mode) {
     setMode(nextMode)
-    setStep('email')
-    setCode('')
-    setError('')
-    setInfo('')
-  }
-
-  function changeEmail() {
-    setStep('email')
-    setCode('')
+    setPassword('')
     setError('')
     setInfo('')
   }
@@ -158,122 +128,74 @@ export default function Auth({ onComplete }: Props) {
 
         <div className="auth-heading">
           <h2>
-            {step === 'code'
-              ? 'Проверь почту'
-              : mode === 'login'
-                ? 'С возвращением'
-                : 'Создать аккаунт'}
+            {mode === 'login' ? 'С возвращением' : 'Создать аккаунт'}
           </h2>
           <p>
-            {step === 'code'
-              ? 'Введи одноразовый код из письма'
-              : mode === 'login'
-                ? 'Войди в своё пространство без пароля'
-                : 'Твоя история в VOID начинается здесь'}
+            {mode === 'login'
+              ? 'Войди в своё пространство'
+              : 'Твоя история в VOID начинается здесь'}
           </p>
         </div>
 
-        {step === 'email' ? (
-          <form onSubmit={event => sendCode(event)} className="auth-form">
-            <label>Email</label>
-            <input
-              type="email"
-              placeholder="name@example.com"
-              value={email}
-              onChange={event => setEmail(event.target.value)}
-              autoComplete="email"
-              required
-            />
+        <form onSubmit={handleSubmit} className="auth-form">
+          <label>Email</label>
+          <input
+            type="email"
+            placeholder="name@example.com"
+            value={email}
+            onChange={event => setEmail(event.target.value)}
+            autoComplete="email"
+            required
+          />
 
-            {mode === 'register' && (
-              <>
-                <label>Username</label>
-                <input
-                  type="text"
-                  placeholder="@username"
-                  value={username}
-                  onChange={event => setUsername(event.target.value.replace(/^@/, ''))}
-                  autoComplete="username"
-                  maxLength={20}
-                  required
-                />
-              </>
-            )}
+          {mode === 'register' && (
+            <>
+              <label>Username</label>
+              <input
+                type="text"
+                placeholder="@username"
+                value={username}
+                onChange={event => setUsername(event.target.value.replace(/^@/, ''))}
+                autoComplete="username"
+                maxLength={20}
+                required
+              />
+            </>
+          )}
 
-            {error && <div className="auth-error">{error}</div>}
-            {info && <div className="auth-hint">{info}</div>}
+          <label>Пароль</label>
+          <input
+            type="password"
+            placeholder="Минимум 8 символов"
+            value={password}
+            onChange={event => setPassword(event.target.value)}
+            autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
+            minLength={8}
+            required
+          />
 
-            <button className="auth-primary" type="submit" disabled={busy}>
-              {busy ? 'Отправляем...' : 'Получить код на почту'}
-            </button>
+          {error && <div className="auth-error">{error}</div>}
+          {info && <div className="auth-hint">{info}</div>}
 
-            {mode === 'login' && (
-              <button
-                className="auth-forgot"
-                type="button"
-                onClick={() => sendCode(undefined, 'login')}
-                disabled={busy}
-              >
-                Забыл пароль? Получить новый код
-              </button>
-            )}
-          </form>
-        ) : (
-          <form onSubmit={verifyCode} className="auth-form">
-            <label>Код подтверждения</label>
-            <input
-              type="text"
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              placeholder="000000"
-              value={code}
-              onChange={event => setCode(event.target.value.replace(/\D/g, '').slice(0, 8))}
-              maxLength={8}
-              required
-            />
+          <button className="auth-primary" type="submit" disabled={busy}>
+            {busy
+              ? 'Подождите...'
+              : mode === 'login'
+                ? 'Войти в VOID'
+                : 'Создать аккаунт'}
+          </button>
+        </form>
 
-            <div className="auth-hint">
-              Письмо отправлено на {email.trim().toLowerCase()}.
-            </div>
-
-            {error && <div className="auth-error">{error}</div>}
-            {info && <div className="auth-hint">{info}</div>}
-
-            <button className="auth-primary" type="submit" disabled={busy}>
-              {busy ? 'Проверяем...' : 'Подтвердить и войти'}
-            </button>
-
-            <button
-              className="auth-forgot"
-              type="button"
-              onClick={() => sendCode()}
-              disabled={busy}
-            >
-              Отправить код повторно
-            </button>
-
-            <button
-              className="auth-forgot"
-              type="button"
-              onClick={changeEmail}
-              disabled={busy}
-            >
-              Изменить Email
-            </button>
-          </form>
-        )}
-
-        {step === 'email' && (
-          <div className="auth-switch">
-            {mode === 'login' ? 'Нет аккаунта?' : 'Уже есть аккаунт?'}
-            <button
-              type="button"
-              onClick={() => switchMode(mode === 'login' ? 'register' : 'login')}
-            >
-              {mode === 'login' ? 'Создать' : 'Войти'}
-            </button>
-          </div>
-        )}
+        <div className="auth-switch">
+          {mode === 'login' ? 'Нет аккаунта?' : 'Уже есть аккаунт?'}
+          <button
+            type="button"
+            onClick={() => switchMode(mode === 'login' ? 'register' : 'login')}
+            disabled={busy}
+          >
+            {mode === 'login' ? 'Создать' : 'Войти'}
+          </button>
+        </div>
 
         <div className="auth-footer">
           VOID · PRIVATE COMMUNICATION
@@ -282,5 +204,3 @@ export default function Auth({ onComplete }: Props) {
     </main>
   )
 }
-
-
