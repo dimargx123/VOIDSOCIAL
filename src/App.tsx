@@ -38,6 +38,52 @@ type Message = {
   created_at: string
 }
 
+type MessageMediaPayload = {
+  storage_path: string
+  file_name: string
+  mime_type: string
+  size: number
+  caption?: string
+}
+
+const MESSAGE_MEDIA_BUCKET = 'void-message-media'
+const MAX_MESSAGE_MEDIA_BYTES = 100 * 1024 * 1024
+
+function parseMessageMedia(content: string): MessageMediaPayload | null {
+  try {
+    const value = JSON.parse(content) as Partial<MessageMediaPayload>
+    if (
+      typeof value.storage_path === 'string' &&
+      typeof value.file_name === 'string' &&
+      typeof value.mime_type === 'string'
+    ) {
+      return {
+        storage_path: value.storage_path,
+        file_name: value.file_name,
+        mime_type: value.mime_type,
+        size: Number(value.size ?? 0),
+        caption: typeof value.caption === 'string' ? value.caption : '',
+      }
+    }
+  } catch {
+    // Older text messages are not JSON media payloads.
+  }
+  return null
+}
+
+function getMessageMediaType(file: File): 'image' | 'video' | 'audio' | 'file' {
+  if (file.type.startsWith('image/')) return 'image'
+  if (file.type.startsWith('video/')) return 'video'
+  if (file.type.startsWith('audio/')) return 'audio'
+  return 'file'
+}
+
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} Б`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} КБ`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} МБ`
+}
+
 type ChatUserState = {
   user_id: string
   conversation_id: string
@@ -180,6 +226,13 @@ function App() {
   const [activeChat, setActiveChat] = useState<Chat | null>(null)
   const [messages, setMessages] = useState<Message[]>([])
   const [message, setMessage] = useState('')
+  const [selectedFiles, setSelectedFiles] = useState<File[]>([])
+  const [mediaUrls, setMediaUrls] = useState<Record<string, string>>({})
+  const [recordingVoice, setRecordingVoice] = useState(false)
+  const attachmentInputRef = useRef<HTMLInputElement | null>(null)
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null)
+  const recordingStreamRef = useRef<MediaStream | null>(null)
+  const voiceChunksRef = useRef<Blob[]>([])
   const [search, setSearch] = useState('')
   const [users, setUsers] = useState<Profile[]>([])
   const [myProfile, setMyProfile] = useState<Profile | null>(null)
@@ -237,9 +290,19 @@ function App() {
 
   const messagesContainerRef = useRef<HTMLElement | null>(null)
   const chatsRef = useRef<Chat[]>([])
+  const activeChatIdRef = useRef<string | null>(null)
   const messagesEndRef = useRef<HTMLDivElement | null>(null)
   const nearBottomRef = useRef(true)
   const voiceCalls = useVoiceCalls(userId)
+
+  useEffect(() => {
+    return () => {
+      if (mediaRecorderRef.current?.state === 'recording') {
+        mediaRecorderRef.current.stop()
+      }
+      recordingStreamRef.current?.getTracks().forEach(track => track.stop())
+    }
+  }, [])
 
   useEffect(() => {
     const viewport = window.visualViewport
@@ -265,6 +328,14 @@ function App() {
   useEffect(() => {
     chatsRef.current = chats
   }, [chats])
+
+  useEffect(() => {
+    activeChatIdRef.current = activeChat?.id ?? null
+  }, [activeChat?.id])
+
+  useEffect(() => {
+    setSelectedFiles([])
+  }, [activeChat?.id])
 
   const showNotice = (text: string) => {
     setNotice(text)
@@ -412,6 +483,51 @@ function App() {
     setShowLatestButton(false)
     setMessages((data ?? []) as Message[])
   }, [userId])
+
+  // Resolve short-lived signed URLs for private message attachments.
+  useEffect(() => {
+    let cancelled = false
+
+    async function resolveMediaUrls() {
+      const mediaMessages = messages.filter(item =>
+        ['image', 'video', 'audio', 'file'].includes(item.message_type)
+      )
+
+      const resolved = await Promise.all(mediaMessages.map(async item => {
+        const payload = parseMessageMedia(item.content)
+        if (!payload) return [item.id, ''] as const
+
+        const { data, error } = await supabase.storage
+          .from(MESSAGE_MEDIA_BUCKET)
+          .createSignedUrl(payload.storage_path, 10 * 60)
+
+        if (error) {
+          console.warn('Could not create media URL:', error.message)
+          return [item.id, '__unavailable__'] as const
+        }
+
+        return [item.id, data.signedUrl] as const
+      }))
+
+      if (!cancelled) {
+        setMediaUrls(Object.fromEntries(resolved))
+      }
+    }
+
+    const refreshMediaUrls = () => {
+      if (document.visibilityState === 'visible') void resolveMediaUrls()
+    }
+
+    void resolveMediaUrls()
+    const refreshTimer = window.setInterval(refreshMediaUrls, 8 * 60 * 1000)
+    document.addEventListener('visibilitychange', refreshMediaUrls)
+
+    return () => {
+      cancelled = true
+      window.clearInterval(refreshTimer)
+      document.removeEventListener('visibilitychange', refreshMediaUrls)
+    }
+  }, [messages])
 
   const loadChannels = useCallback(async (id: string) => {
     const [channelResult, memberResult] = await Promise.all([
@@ -835,10 +951,32 @@ function App() {
         },
         () => { void loadChats(userId) }
       )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'void_chat_user_state',
+          filter: 'user_id=eq.' + userId,
+        },
+        payload => {
+          const state = (payload.new ?? payload.old) as ChatUserState | undefined
+          if (!state?.conversation_id) return
+          void loadChats(userId)
+
+          if (activeChatIdRef.current === state.conversation_id) {
+            if (state.is_hidden) {
+              setActiveChat(null)
+            } else {
+              void loadMessages(state.conversation_id)
+            }
+          }
+        }
+      )
       .subscribe()
 
     return () => { void supabase.removeChannel(inboxChannel) }
-  }, [authenticated, userId, loadChats])
+  }, [authenticated, userId, loadChats, loadMessages])
 
   // Subscribe to the currently opened conversation.
   useEffect(() => {
@@ -1047,10 +1185,58 @@ function App() {
     }
   }
 
+  async function uploadMediaMessage(file: File, forcedType?: 'audio', caption = '') {
+    if (!activeChat) throw new Error('Сначала открой диалог')
+    if (file.size > MAX_MESSAGE_MEDIA_BYTES) {
+      throw new Error('Файл больше 100 МБ. Выбери файл меньшего размера.')
+    }
+
+    const messageType = forcedType ?? getMessageMediaType(file)
+    const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(-100) || 'attachment'
+    const uniqueId = typeof crypto !== 'undefined' && 'randomUUID' in crypto
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(16).slice(2)}`
+    const storagePath = `${activeChat.id}/${userId}/${uniqueId}-${safeName}`
+    const bucket = supabase.storage.from(MESSAGE_MEDIA_BUCKET)
+
+    const { error: uploadError } = await bucket.upload(storagePath, file, {
+      cacheControl: '3600',
+      upsert: false,
+      contentType: file.type || 'application/octet-stream',
+    })
+
+    if (uploadError) throw uploadError
+
+    const payload: MessageMediaPayload = {
+      storage_path: storagePath,
+      file_name: file.name,
+      mime_type: file.type || 'application/octet-stream',
+      size: file.size,
+      caption,
+    }
+
+    const { error: messageError } = await supabase
+      .from('messages')
+      .insert({
+        conversation_id: activeChat.id,
+        sender_id: userId,
+        content: JSON.stringify(payload),
+        message_type: messageType,
+      })
+
+    if (messageError) {
+      await bucket.remove([storagePath])
+      throw messageError
+    }
+  }
+
   async function sendMessage(event: React.FormEvent) {
     event.preventDefault()
+
     const content = message.trim()
-    if (!content || !activeChat || busy) return
+    const filesToSend = [...selectedFiles]
+
+    if ((!content && filesToSend.length === 0) || !activeChat || busy) return
     if (chatStates[activeChat.id]?.is_blocked) {
       showNotice('Этот диалог заблокирован. Сначала разблокируй пользователя.')
       return
@@ -1058,22 +1244,105 @@ function App() {
 
     setBusy(true)
     nearBottomRef.current = true
-    const { error } = await supabase
-      .from('messages')
-      .insert({
-        conversation_id: activeChat.id,
-        sender_id: userId,
-        content,
-        message_type: 'text',
-      })
+    const successfullySentFiles: File[] = []
 
-    if (error) showNotice('Сообщение не отправлено: ' + error.message)
-    else {
+    try {
+      if (filesToSend.length > 0) {
+        for (const [index, file] of filesToSend.entries()) {
+          await uploadMediaMessage(file, undefined, index === 0 ? content : '')
+          successfullySentFiles.push(file)
+        }
+      } else if (content) {
+        const { error } = await supabase
+          .from('messages')
+          .insert({
+            conversation_id: activeChat.id,
+            sender_id: userId,
+            content,
+            message_type: 'text',
+          })
+
+        if (error) throw error
+      }
+
       setMessage('')
+      setSelectedFiles([])
       if (typingTimeoutRef.current !== null) window.clearTimeout(typingTimeoutRef.current)
       sendTypingBroadcast(false)
+    } catch (error) {
+      if (successfullySentFiles.length > 0) {
+        setSelectedFiles(previous => previous.filter(file => !successfullySentFiles.includes(file)))
+      }
+      console.error('Message send failed:', error)
+      showNotice(error instanceof Error ? error.message : 'Не удалось отправить сообщение')
+    } finally {
+      setBusy(false)
     }
-    setBusy(false)
+  }
+
+  async function toggleVoiceRecording() {
+    if (mediaRecorderRef.current?.state === 'recording') {
+      mediaRecorderRef.current.stop()
+      return
+    }
+
+    if (!activeChat || chatStates[activeChat.id]?.is_blocked) {
+      showNotice('Сначала открой незаблокированный чат')
+      return
+    }
+
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      showNotice('Запись голосовых не поддерживается этим браузером')
+      return
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      recordingStreamRef.current = stream
+      voiceChunksRef.current = []
+
+      const preferredMime = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus']
+        .find(type => MediaRecorder.isTypeSupported(type))
+      const recorder = new MediaRecorder(stream, preferredMime ? { mimeType: preferredMime } : undefined)
+
+      recorder.ondataavailable = event => {
+        if (event.data.size > 0) voiceChunksRef.current.push(event.data)
+      }
+
+      recorder.onerror = () => {
+        stream.getTracks().forEach(track => track.stop())
+        recordingStreamRef.current = null
+        setRecordingVoice(false)
+        showNotice('Не удалось записать голосовое сообщение')
+      }
+
+      recorder.onstop = () => {
+        const blob = new Blob(voiceChunksRef.current, { type: recorder.mimeType || 'audio/webm' })
+        stream.getTracks().forEach(track => track.stop())
+        recordingStreamRef.current = null
+        mediaRecorderRef.current = null
+        setRecordingVoice(false)
+
+        if (blob.size > 0) {
+          const voiceExtension = blob.type.includes('ogg') ? 'ogg' : blob.type.includes('mp4') ? 'm4a' : 'webm'
+          const voiceFile = new File([blob], `voice-${Date.now()}.${voiceExtension}`, {
+            type: blob.type || 'audio/webm',
+          })
+          setBusy(true)
+          void uploadMediaMessage(voiceFile, 'audio')
+            .then(() => showNotice('Голосовое сообщение отправлено'))
+            .catch(error => showNotice(error instanceof Error ? error.message : 'Не удалось отправить голосовое'))
+            .finally(() => setBusy(false))
+        }
+      }
+
+      mediaRecorderRef.current = recorder
+      recorder.start(250)
+      setRecordingVoice(true)
+    } catch (error) {
+      console.error('Voice recording failed:', error)
+      showNotice('Нет доступа к микрофону или запись недоступна')
+    }
   }
 
   async function copyText(value: string) {
@@ -1112,13 +1381,48 @@ function App() {
     return true
   }
 
+  async function removeDeletedMediaObjects(paths: unknown): Promise<boolean> {
+    const safePaths = Array.isArray(paths)
+      ? paths.filter((path): path is string => typeof path === 'string' && path.length > 0)
+      : []
+
+    if (safePaths.length === 0) return false
+
+    const { error } = await supabase.storage.from(MESSAGE_MEDIA_BUCKET).remove(safePaths)
+    if (error) {
+      console.warn('Media cleanup failed; access is still blocked by storage policy:', error.message)
+      return true
+    }
+
+    return false
+  }
+
   async function clearChatHistory() {
     if (!activeChat) return
-    if (!window.confirm('Очистить историю этого чата только у тебя? У собеседника сообщения останутся.')) return
+    let mediaCleanupFailed = false
 
-    const clearedAt = new Date().toISOString()
-    const success = await saveChatState(activeChat.id, { cleared_at: clearedAt })
-    if (!success) return
+    if (activeChat.type === 'direct') {
+      const confirmed = window.confirm(
+        'Очистить историю у обоих участников? Все сообщения исчезнут из переписки у тебя и собеседника. Доступ к вложениям по новым ссылкам будет закрыт.'
+      )
+      if (!confirmed) return
+
+      const { data: mediaPaths, error } = await supabase.rpc('void_clear_conversation_for_everyone', {
+        p_conversation_id: activeChat.id,
+      })
+
+      if (error) {
+        showNotice('Не удалось очистить историю у обоих: ' + error.message)
+        return
+      }
+
+      mediaCleanupFailed = await removeDeletedMediaObjects(mediaPaths)
+    } else {
+      const confirmed = window.confirm('Очистить историю группы только у тебя?')
+      if (!confirmed) return
+      const success = await saveChatState(activeChat.id, { cleared_at: new Date().toISOString() })
+      if (!success) return
+    }
 
     setMessages([])
     setChats(previous => previous.map(chat => chat.id === activeChat.id
@@ -1128,20 +1432,49 @@ function App() {
     setNewMessagesCount(0)
     setShowLatestButton(false)
     setChatActionsOpen(false)
-    showNotice('История очищена на этом аккаунте')
+    showNotice(mediaCleanupFailed
+      ? 'История очищена у обоих. Часть файлов осталась в хранилище, но доступ к ним закрыт.'
+      : activeChat.type === 'direct'
+        ? 'История очищена у обоих участников'
+        : 'История очищена на этом аккаунте')
   }
 
   async function deleteChatForMe() {
     if (!activeChat) return
-    if (!window.confirm('Удалить диалог из твоего списка? У собеседника он останется.')) return
+    let mediaCleanupFailed = false
 
-    const success = await saveChatState(activeChat.id, { is_hidden: true })
-    if (!success) return
+    if (activeChat.type === 'direct') {
+      const confirmed = window.confirm(
+        'Удалить чат у обоих участников? История будет очищена, а диалог исчезнет из списков обоих пользователей. При новом сообщении чат можно будет открыть снова.'
+      )
+      if (!confirmed) return
+
+      const { data: mediaPaths, error } = await supabase.rpc('void_delete_conversation_for_everyone', {
+        p_conversation_id: activeChat.id,
+      })
+
+      if (error) {
+        showNotice('Не удалось удалить чат у обоих: ' + error.message)
+        return
+      }
+
+      mediaCleanupFailed = await removeDeletedMediaObjects(mediaPaths)
+    } else {
+      const confirmed = window.confirm('Удалить группу только из своего списка? Для остальных участников она останется.')
+      if (!confirmed) return
+      const success = await saveChatState(activeChat.id, { is_hidden: true })
+      if (!success) return
+    }
 
     setChats(previous => previous.filter(chat => chat.id !== activeChat.id))
+    setMessages([])
     setActiveChat(null)
     setChatActionsOpen(false)
-    showNotice('Диалог удалён из твоего списка')
+    showNotice(mediaCleanupFailed
+      ? 'Чат удалён у обоих. Часть файлов осталась в хранилище, но доступ к ним закрыт.'
+      : activeChat.type === 'direct'
+        ? 'Чат удалён у обоих участников'
+        : 'Группа удалена из твоего списка')
   }
 
   async function toggleBlockChat() {
@@ -1705,11 +2038,11 @@ function App() {
               {chatActionsOpen && (
                 <div className="chat-actions-menu">
                   <button onClick={openChatProfile}>Профиль пользователя</button>
-                  <button onClick={() => void clearChatHistory()}>Очистить историю у меня</button>
+                  <button onClick={() => void clearChatHistory()}>Очистить историю{activeChat.type === 'direct' ? ' у обоих' : ' у меня'}</button>
                   {activeChat.type === 'direct' && (
                     <button onClick={() => void toggleBlockChat()}>{chatStates[activeChat.id]?.is_blocked ? 'Разблокировать пользователя' : 'Заблокировать пользователя'}</button>
                   )}
-                  <button className="danger-action" onClick={() => void deleteChatForMe()}>Удалить чат из моего списка</button>
+                  <button className="danger-action" onClick={() => void deleteChatForMe()}>{activeChat.type === 'direct' ? 'Удалить чат у обоих' : 'Удалить группу у меня'}</button>
                 </div>
               )}
             </header>
@@ -1726,19 +2059,59 @@ function App() {
                   <p>Это начало вашей переписки. Напиши первое сообщение.</p>
                 </div>
               )}
-              {messages.map(item => (
-                <div key={item.id} className={`message ${item.sender_id === userId ? 'outgoing' : ''}`}>
-                  <div>{item.content}</div>
-                  <span className="message-time">
-                    {new Date(item.created_at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}
-                    {item.sender_id === userId && (
-                      <span className="message-read-state">
-                        {peerLastReadAt && new Date(peerLastReadAt).getTime() >= new Date(item.created_at).getTime() ? ' · ✓✓ Прочитано' : ' · ✓ Отправлено'}
-                      </span>
+              {messages.map(item => {
+                const media = parseMessageMedia(item.content)
+                const mediaUrl = mediaUrls[item.id]
+
+                return (
+                  <div key={item.id} className={`message ${item.sender_id === userId ? 'outgoing' : ''} ${media ? 'message-with-media' : ''}`}>
+                    {item.message_type === 'text' ? (
+                      <div>{item.content}</div>
+                    ) : media ? (
+                      <div className="message-media-content">
+                        {mediaUrl === '__unavailable__' ? (
+                          <div className="message-media-loading">Вложение сейчас недоступно</div>
+                        ) : !mediaUrl ? (
+                          <div className="message-media-loading">Загрузка вложения…</div>
+                        ) : item.message_type === 'image' ? (
+                          <a href={mediaUrl} target="_blank" rel="noreferrer" className="message-media-link">
+                            <img className="message-media-image" src={mediaUrl} alt={media.file_name} loading="lazy" />
+                          </a>
+                        ) : item.message_type === 'video' ? (
+                          <video className="message-media-video" src={mediaUrl} controls playsInline preload="metadata" />
+                        ) : item.message_type === 'audio' ? (
+                          <div className="message-audio-card">
+                            <span className="message-audio-icon">♫</span>
+                            <div className="message-audio-details">
+                              <strong>{media.file_name.startsWith('voice-') ? 'Голосовое сообщение' : media.file_name}</strong>
+                              <small>{formatFileSize(media.size)}</small>
+                              <audio className="message-media-audio" src={mediaUrl} controls preload="metadata" />
+                            </div>
+                          </div>
+                        ) : (
+                          <a className="message-file-link" href={mediaUrl} target="_blank" rel="noreferrer" download={media.file_name}>
+                            <span>▤</span>
+                            <span><strong>{media.file_name}</strong><small>{formatFileSize(media.size)}</small></span>
+                          </a>
+                        )}
+                        {item.message_type !== 'audio' && (media.caption || item.message_type !== 'file') && (
+                          <div className="message-media-caption">{media.caption || media.file_name}</div>
+                        )}
+                      </div>
+                    ) : (
+                      <div>{item.content}</div>
                     )}
-                  </span>
-                </div>
-              ))}
+                    <span className="message-time">
+                      {new Date(item.created_at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}
+                      {item.sender_id === userId && (
+                        <span className="message-read-state">
+                          {peerLastReadAt && new Date(peerLastReadAt).getTime() >= new Date(item.created_at).getTime() ? ' · ✓✓ Прочитано' : ' · ✓ Отправлено'}
+                        </span>
+                      )}
+                    </span>
+                  </div>
+                )
+              })}
               <div ref={messagesEndRef} />
               {showLatestButton && (
                 <button type="button" className="scroll-latest-button" onClick={scrollToLatest} title="Перейти к новым сообщениям">
@@ -1757,10 +2130,50 @@ function App() {
                 <button onClick={() => void toggleBlockChat()}>Разблокировать</button>
               </div>
             ) : (
+              <>
+              {selectedFiles.length > 0 && (
+                <div className="selected-media-strip">
+                  {selectedFiles.map((file, index) => (
+                    <div className="selected-media-chip" key={`${file.name}-${file.lastModified}-${index}`}>
+                      <span>{getMessageMediaType(file) === 'image' ? '▧' : getMessageMediaType(file) === 'video' ? '▶' : getMessageMediaType(file) === 'audio' ? '♫' : '▤'}</span>
+                      <span className="selected-media-name">{file.name}</span>
+                      <small>{formatFileSize(file.size)}</small>
+                      <button type="button" aria-label="Убрать файл" onClick={() => setSelectedFiles(previous => previous.filter((_, itemIndex) => itemIndex !== index))}>×</button>
+                    </div>
+                  ))}
+                </div>
+              )}
               <form className="message-composer" onSubmit={sendMessage}>
+                <input
+                  ref={attachmentInputRef}
+                  className="void-hidden-file-input"
+                  type="file"
+                  multiple
+                  accept="image/*,video/*,audio/*,.pdf,.txt,.doc,.docx,.xls,.xlsx,.zip"
+                  onChange={event => {
+                    const files = Array.from(event.target.files ?? [])
+                    if (files.length) setSelectedFiles(previous => [...previous, ...files])
+                    event.target.value = ''
+                  }}
+                />
+                <button
+                  className="attach-button"
+                  type="button"
+                  title="Фото, видео или файл"
+                  onClick={() => attachmentInputRef.current?.click()}
+                  disabled={busy}
+                >＋</button>
                 <input className="message-input" placeholder="Написать сообщение..." value={message} onChange={event => updateMessageDraft(event.target.value)} />
-                <button className="send-button" type="submit" disabled={busy || !message.trim()}>↑</button>
+                <button
+                  className={`record-button ${recordingVoice ? 'active-record' : ''}`}
+                  type="button"
+                  title={recordingVoice ? 'Остановить запись' : 'Записать голосовое'}
+                  onClick={() => void toggleVoiceRecording()}
+                  disabled={busy}
+                >{recordingVoice ? '■' : '🎙'}</button>
+                <button className="send-button" type="submit" disabled={busy || (!message.trim() && selectedFiles.length === 0)}>↑</button>
               </form>
+              </>
             )}
           </>
         ) : tab === 'channels' ? (
