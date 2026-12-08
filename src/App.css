@@ -1322,3 +1322,57 @@ input:focus-visible {
     flex-shrink: 0;
   }
 }
+/* VOID CHAT SPACE DISTRIBUTION */
+@media (max-width: 700px) {
+  .telegram-app.mobile-chat-open > .chat-window {
+    box-sizing: border-box !important;
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: stretch;
+    overflow: hidden;
+    min-height: 0 !important;
+  }
+
+  .telegram-app.mobile-chat-open .chat-header {
+    display: flex;
+    flex: 0 0 58px !important;
+    min-height: 58px !important;
+    height: 58px;
+    flex-shrink: 0 !important;
+    padding-top: 0;
+    padding-bottom: 0;
+  }
+
+  .telegram-app.mobile-chat-open .messages {
+    display: flex;
+    flex: 1 1 0 !important;
+    min-height: 0 !important;
+    height: 0;
+    overflow-x: hidden;
+    overflow-y: auto !important;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .telegram-app.mobile-chat-open .message-composer {
+    display: flex;
+    flex: 0 0 auto !important;
+    min-height: 60px;
+    padding: 6px 10px;
+    padding-bottom: max(6px, env(safe-area-inset-bottom, 0px));
+  }
+
+  .telegram-app.mobile-chat-open .message-input {
+    min-width: 0;
+    height: 44px;
+  }
+
+  .telegram-app.mobile-chat-open .send-button {
+    flex-shrink: 0;
+    height: 42px;
+  }
+
+  .telegram-app.mobile-chat-open .notice {
+    flex: 0 0 auto;
+  }
+}
