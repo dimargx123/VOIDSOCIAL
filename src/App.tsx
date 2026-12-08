@@ -34,6 +34,36 @@ function App() {
   const [loading, setLoading] = useState(true)
   const [chats, setChats] = useState<Chat[]>([])
   const [activeChat, setActiveChat] = useState<Chat | null>(null)
+  useEffect(() => {
+    const viewport = window.visualViewport
+
+    if (!viewport) return
+
+    const updateViewport = () => {
+      document.documentElement.style.setProperty(
+        '--visual-viewport-height',
+        `${viewport.height}px`
+      )
+
+      document.documentElement.style.setProperty(
+        '--visual-viewport-offset-top',
+        `${viewport.offsetTop}px`
+      )
+    }
+
+    updateViewport()
+
+    viewport.addEventListener('resize', updateViewport)
+    viewport.addEventListener('scroll', updateViewport)
+
+    return () => {
+      viewport.removeEventListener('resize', updateViewport)
+      viewport.removeEventListener('scroll', updateViewport)
+
+      document.documentElement.style.removeProperty('--visual-viewport-height')
+      document.documentElement.style.removeProperty('--visual-viewport-offset-top')
+    }
+  }, [])
   const [messages, setMessages] = useState<Message[]>([])
   const [message, setMessage] = useState('')
   const [search, setSearch] = useState('')

@@ -1299,4 +1299,26 @@ input:focus-visible {
     opacity: 1 !important;
     background: #0b0b13;
   }
+}/* VOID ANDROID KEYBOARD FIX */
+@media (max-width: 700px) {
+  .telegram-app.mobile-chat-open {
+    height: var(--visual-viewport-height, 100dvh) !important;
+  }
+
+  .telegram-app.mobile-chat-open > .chat-window {
+    top: var(--visual-viewport-offset-top, 0px) !important;
+    bottom: auto !important;
+    height: var(--visual-viewport-height, 100dvh) !important;
+    max-height: var(--visual-viewport-height, 100dvh);
+  }
+
+  .telegram-app.mobile-chat-open .messages {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+  }
+
+  .telegram-app.mobile-chat-open .message-composer {
+    flex-shrink: 0;
+  }
 }
