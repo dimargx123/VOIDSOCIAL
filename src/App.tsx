@@ -313,7 +313,7 @@ async function sendMessage(event: React.FormEvent) {
         : 'Пользователь'
 
   return (
-    <div className="telegram-app">
+    <div className={`telegram-app ${activeChat ? "mobile-chat-open" : ""}`}>
       <aside className="sidebar">
         <div className="top-bar">
           <div className="void-logo">VOID</div>
@@ -353,7 +353,10 @@ async function sendMessage(event: React.FormEvent) {
               <button
                 className={`chat-item ${activeChat?.id === chat.id ? 'selected' : ''}`}
                 key={chat.id}
-                onClick={() => setActiveChat(chat)}
+                onClick={() => {
+  console.log("CHAT CLICKED:", chat.id)
+  setActiveChat(chat)
+}}
               >
                 <div className="avatar">{chatName(chat)[0]?.toUpperCase()}</div>
                 <div className="chat-info">
@@ -406,6 +409,12 @@ async function sendMessage(event: React.FormEvent) {
         {activeChat ? (
           <>
             <header className="chat-header">
+              <button
+                className="mobile-back-button"
+                type="button"
+                onClick={() => setActiveChat(null)}
+                aria-label="Назад к чатам"
+              >‹</button>
               <div className="header-person">
                 <div className="avatar">{chatName(activeChat)[0]?.toUpperCase()}</div>
                 <div>
@@ -462,4 +471,6 @@ async function sendMessage(event: React.FormEvent) {
 }
 
 export default App
+
+
 
